@@ -62,7 +62,19 @@ ollama pull nomic-embed-text     # finds the right passages
 ./run.sh                         # macOS / Linux   (Windows: run.bat)
 ```
 
-Opens at http://127.0.0.1:8787. The first run creates `.venv` and installs dependencies; afterwards no internet is needed.
+Scholia opens in **its own app window** (pywebview), not in a browser. The server behind it listens on 127.0.0.1 only, and the window keeps no cookies or cache. Close the window to stop it.
+
+| OS | Start |
+|---|---|
+| macOS | Double-click **`Scholia.app`** (no Terminal window), or `Scholia.command`, or `./run.sh` |
+| Windows | Double-click **`run.bat`** |
+| Linux | `./run.sh` |
+
+The first run creates `.venv` and installs dependencies (about a minute); afterwards no internet is needed. Options: `--browser` to use your web browser at http://127.0.0.1:8787 instead, `--port 9000`. Exports (references, notes, matrix) open the native save dialog.
+
+> macOS may block the app the first time. Right-click it, choose **Open**, then **Open** again. If it fails to start, see `~/Scholia-Data/launcher.log`.
+
+The default chat model is `llama3.1:8b`. If you use another, choose it in **Settings** (installed models are suggested).
 
 **Modest laptop (8 GB RAM)?** Use `llama3.2:3b` and pick it in Settings. It is simpler but works. **More memory?** Larger models (14B+) give noticeably better appraisal and synthesis. Reasoning models work too; "Reasoning mode" in Settings is off by default for speed.
 

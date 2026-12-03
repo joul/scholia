@@ -1,0 +1,8 @@
+#!/bin/bash
+# Launches Scholia from the project folder that contains this .app (no Terminal window).
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+LOG="$HOME/Scholia-Data/launcher.log"; mkdir -p "$(dirname "$LOG")"
+cd "$ROOT" || exit 1
+if ! ./run.sh >"$LOG" 2>&1; then
+  osascript -e 'display dialog "Scholia could not start. Details are in ~/Scholia-Data/launcher.log" buttons {"OK"} with icon stop' >/dev/null 2>&1
+fi

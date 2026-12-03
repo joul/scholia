@@ -54,7 +54,7 @@ const pill = $("#llm-pill");
 if (pill) fetch("/api/ollama/status").then(r => r.json()).then(s => {
   const t = $(".txt", pill);
   if (!s.ok) { pill.classList.add("bad"); t.textContent = "Model offline: start Ollama"; }
-  else if (!s.chat_ready) { pill.classList.add("bad"); t.textContent = "Chat model not installed"; }
+  else if (!s.chat_ready) { pill.classList.add("bad"); t.innerHTML = `Chat model not installed. <a href="/settings">Choose one</a>`; }
   else { pill.classList.add("ok"); t.textContent = "Local model ready"; }
 }).catch(() => { pill.classList.add("bad"); $(".txt", pill).textContent = "Model offline"; });
 

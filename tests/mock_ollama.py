@@ -4,6 +4,7 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LAST = {}     # last chat request, for assertions
+EMBED = {"inputs": []}     # texts of the last embed request
 
 
 def vec(t):
@@ -35,13 +36,17 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/show":
             self._json({"capabilities": ["embedding"] if "embed" in body["model"] else ["completion"]})
         elif self.path == "/api/embed":
+            EMBED["inputs"] = body["input"]
             self._json({"embeddings": [vec(t) for t in body["input"]]})
         elif self.path == "/api/chat":
+            LAST.clear()
             LAST.update(body)
-            if body.get("format") == "json":
+            if body.get("format"):
                 return self._json({"message": {"content": json.dumps(
                     {"question": "Does X affect Y?", "method": "Survey", "sample": "n=120", "findings": "Yes",
                      "limitations": "Small sample", "relevance": "Relevant"})}})
+            if body.get("stream") is False:
+                return self._json({"message": {"content": "ready"}})
             reply = "Direct answer from the sources [S1]. More detail."
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")

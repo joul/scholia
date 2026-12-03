@@ -10,17 +10,17 @@
 {% elif not status.embed_ready %}<div class="notice warn">Embedding model <code>{{ settings.embed_model }}</code> is not installed: <code>ollama pull {{ settings.embed_model }}</code>. Search falls back to keywords.</div>{% endif %}
 {% if request.query_params.get('dup') %}<div class="notice">{{ request.query_params.get('dup') }} file(s) were already in this project and were skipped.</div>{% endif %}
 {% if docs %}
-<table class="tbl">
-  <thead><tr><th>Title</th><th>Authors</th><th>Year</th><th>Index</th><th></th></tr></thead>
+<div class="scroll"><table class="tbl">
+  <thead><tr><th>Title</th><th class="hide-sm">Authors</th><th>Year</th><th class="hide-sm">Index</th><th></th></tr></thead>
   <tbody>
   {% for d in docs %}<tr>
     <td><a href="/library/{{ d.id }}"><strong>{{ d.title or d.filename }}</strong></a>
       {% if d.missing %}<span class="tag warn" title="Missing: {{ d.missing|join(', ') }}">check details</span>{% endif %}</td>
-    <td>{{ (d.authors or '')|replace('\n', '; ')|truncate(60) }}</td><td>{{ d.year or '' }}</td>
-    <td><small class="muted">{{ d.n_chunks or 0 }} passages</small></td>
+    <td class="hide-sm">{{ (d.authors or '')|replace('\n', '; ')|truncate(60) }}</td><td>{{ d.year or '' }}</td>
+    <td class="hide-sm"><small class="muted">{{ d.n_chunks or 0 }} passages</small></td>
     <td class="r"><a class="btn sm" href="/work?mode=critique&doc={{ d.id }}">Appraise</a></td>
   </tr>{% endfor %}
   </tbody>
-</table>
+</table></div>
 {% else %}<p class="empty">Your library is empty. Add the papers you are reading. Start with 3 to 5 to see how it works.</p>{% endif %}
 {% endblock %}

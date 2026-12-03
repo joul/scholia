@@ -3,11 +3,15 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import sqlite3
+import tempfile
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -16,12 +20,14 @@ from . import netguard
 
 netguard.install()   # this process may only talk to localhost
 
-from . import citations, db, levels, library, llm, prompts  # noqa: E402
+from . import citations, db, history, levels, library, llm, prompts, verify  # noqa: E402
 
 BASE = Path(__file__).parent
 MAX_UPLOAD_MB = int(os.environ.get("SCHOLIA_MAX_UPLOAD_MB", "100"))
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}     # fixed: no remote access
 STATUSES = ["To do", "In progress", "Done", "Blocked"]
+THEMES = {"auto": "Match my system", "light": "Light", "dark": "Dark", "sepia": "Sepia", "ocean": "Ocean"}
+TEXT_SIZES = {"small": "Small", "medium": "Medium", "large": "Large"}
 
 
 class NeedProject(Exception):
@@ -91,7 +97,7 @@ def page(request, name, **ctx):
     p = project(required=False)
     ctx.setdefault("settings", db.get_settings())
     ctx.update(project=p, projects=db.q("SELECT id, name FROM projects ORDER BY name"), levels=levels.LEVELS,
-               level_order=levels.ORDER, styles=citations.STYLES, active=name.split(".")[0],
+               level_order=levels.ORDER, styles=citations.STYLES, themes=THEMES, text_sizes=TEXT_SIZES, active=name.split(".")[0],
                level=levels.get(p["level"]) if p else None)
     return tpl.TemplateResponse(request, name, ctx)
 
@@ -275,11 +281,15 @@ def library_file(did: int):
 
 # ---------------------------------------------------------------- workbench
 @app.get("/work", response_class=HTMLResponse)
-def work_page(request: Request, mode: str = "ask", doc: int = 0):
+def work_page(request: Request, mode: str = "ask", doc: int = 0, conv: int = 0):
     p = project()
+    c = history.get(conv, p["id"]) if conv else None
+    if c and c["mode"] in prompts.MODES:
+        mode = c["mode"]
     docs = db.q("SELECT id, title, authors, year FROM documents WHERE project_id=? ORDER BY id DESC", (p["id"],))
     return page(request, "work.html", mode=mode if mode in prompts.MODES else "ask", modes=prompts.MODES,
-                mode_order=prompts.MODE_ORDER, docs=docs, preselect=doc, status=llm.status())
+                mode_order=prompts.MODE_ORDER, docs=docs, preselect=0 if c else doc, status=llm.status(),
+                conv=c, recent=[] if c else history.listing(p["id"], mode=mode, limit=5))
 
 
 def _label(d, p):
@@ -297,8 +307,13 @@ async def work(request: Request):
     text = str(b.get("input", "")).strip()[:12000]
     valid = {d["id"] for d in db.q("SELECT id FROM documents WHERE project_id=?", (p["id"],))}
     doc_ids = [int(i) for i in (b.get("doc_ids") or []) if str(i).isdigit() and int(i) in valid][:12]
+    cid = b.get("conversation_id")
+    conv = history.get(int(cid), p["id"]) if str(cid or "").isdigit() else None
+    if conv and conv["mode"] != mode:
+        conv = None
 
     def gen():
+        llm.status()      # also swaps a missing factory-default model for an installed one before the first request
         sources, note, extra = [], "", ""
         if mode in ("ask", "explain", "rq", "writing") and not text:
             raise llm.LLMError("Type something first.")
@@ -324,10 +339,28 @@ async def work(request: Request):
         yield {"type": "sources", "mode": note, "items": [
             {"n": s["n"], "doc_id": s["doc_id"], "label": s["label"], "title": s["title"], "page": s["page"],
              "preview": s["text"][:300]} for s in sources]}
-        msgs = prompts.build_messages(mode, p, text, sources, extra, b.get("history"))
-        for piece in llm.chat_stream(msgs):
-            yield {"type": "token", "t": piece}
-        yield {"type": "done"}
+        items = [{"n": s["n"], "doc_id": s["doc_id"], "label": s["label"], "title": s["title"], "page": s["page"],
+                  "preview": s["text"][:300]} for s in sources]
+        chat_mode = mode in ("ask", "explain")
+        conv_id = conv["id"] if conv else history.create(p["id"], mode, text or p["question"] or m["label"])
+        yield {"type": "conversation", "id": conv_id}
+        prior = history.model_history(conv_id) if chat_mode and conv else []
+        msgs = prompts.build_messages(mode, p, text, sources, extra, prior)
+        full, vr, saved = [], None, False
+        try:
+            for piece in llm.chat_stream(msgs, think=bool(m.get("think"))):
+                full.append(piece)
+                yield {"type": "token", "t": piece}
+            if sources or m["needs"] in ("docs", "library"):
+                vr = verify.check("".join(full), sources, m["needs"] in ("docs", "library"))
+                yield {"type": "verify", **vr}
+            yield {"type": "done"}
+        finally:           # also runs if the user presses Stop or the model fails part-way
+            if full:
+                history.add_turn(conv_id, text, "".join(full), items, vr, doc_ids)
+                saved = True
+            if not saved:
+                history.discard_if_empty(conv_id)
     return ndjson(gen())
 
 
@@ -353,7 +386,7 @@ def matrix_fill(did: int):
         raise HTTPException(422, "This source has no indexed text.")
     srcs = [{"n": i, "label": _label(d, p), "page": h["page"], "text": h["text"]} for i, h in enumerate(hits, 1)]
     try:
-        out = llm.chat_json(prompts.matrix_messages(p, d["title"], srcs))
+        out = llm.chat_json(prompts.matrix_messages(p, d["title"], srcs), schema=prompts.matrix_schema())
     except llm.LLMError as e:
         raise HTTPException(502, str(e))
     row = {k: str(out.get(k, "") or "not stated")[:400] for k, _ in prompts.MATRIX_FIELDS}
@@ -495,25 +528,108 @@ def ms_delete(mid: int):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- history
+@app.get("/history", response_class=HTMLResponse)
+def history_page(request: Request, q: str = "", mode: str = ""):
+    p = project()
+    mode = mode if mode in prompts.MODES else ""
+    return page(request, "history.html", convs=history.listing(p["id"], q=q[:100], mode=mode), q=q[:100], fmode=mode,
+                modes=prompts.MODES, mode_order=prompts.MODE_ORDER)
+
+
+@app.get("/api/conversations/{cid}")
+def conversation_get(cid: int):
+    p = project()
+    c = history.get(cid, p["id"])
+    if not c:
+        raise HTTPException(404)
+    return {"id": c["id"], "mode": c["mode"], "title": c["title"], "turns": history.turns(cid)}
+
+
+@app.delete("/api/conversations/{cid}")
+def conversation_delete(cid: int):
+    history.delete(cid, project()["id"])
+    return {"ok": True}
+
+
+@app.post("/history/{cid}/delete")
+def history_delete(cid: int):
+    history.delete(cid, project()["id"])
+    return redirect("/history")
+
+
+@app.post("/history/clear")
+def history_clear(mode: str = Form("")):
+    history.clear(project()["id"], mode if mode in prompts.MODES else "")
+    return redirect("/history")
+
+
 # ---------------------------------------------------------------- settings
 @app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request, saved: int = 0, error: str = ""):
-    return page(request, "settings.html", status=llm.status(), saved=bool(saved), error=error)
+def settings_page(request: Request, saved: int = 0, error: str = "", reindexed: int = -1):
+    st = llm.status()
+    stale = library.stale_documents() if st["ok"] else []
+    return page(request, "settings.html", status=st, saved=bool(saved), error=error, reindexed=reindexed,
+                stale=len(stale), data_dir=str(db.DATA_DIR))
 
 
 @app.post("/settings")
 def settings_save(ollama_url: str = Form(...), chat_model: str = Form(...), embed_model: str = Form(...),
-                  temperature: str = Form("0.2"), num_ctx: str = Form("8192"), thinking: str = Form("off")):
+                  temperature: str = Form("0.2"), num_ctx: str = Form("8192"), thinking: str = Form("off"),
+                  theme: str = Form("auto"), text_size: str = Form("medium"), default_level: str = Form("phd"),
+                  default_style: str = Form("apa")):
     try:
         url = llm.validate_url(ollama_url)
         t = min(1.0, max(0.0, float(temperature)))
         n = min(131072, max(2048, int(num_ctx)))
     except (llm.LLMError, ValueError) as e:
         return redirect(f"/settings?error={str(e)[:120]}")
-    for k, v in {"ollama_url": url, "chat_model": chat_model.strip(), "embed_model": embed_model.strip(),
-                 "temperature": str(t), "num_ctx": str(n), "thinking": "on" if thinking == "on" else "off"}.items():
+    values = {"ollama_url": url, "chat_model": chat_model.strip(), "embed_model": embed_model.strip(),
+              "temperature": str(t), "num_ctx": str(n), "thinking": thinking if thinking in ("off", "on", "auto") else "off",
+              "theme": theme if theme in THEMES else "auto", "text_size": text_size if text_size in TEXT_SIZES else "medium",
+              "default_level": default_level if default_level in levels.LEVELS else levels.DEFAULT_LEVEL,
+              "default_style": default_style if default_style in citations.STYLES else "apa"}
+    for k, v in values.items():
         db.set_setting(k, v)
     return redirect("/settings?saved=1")
+
+
+@app.post("/settings/reindex")
+def settings_reindex():
+    try:
+        n = library.reindex_all()
+    except llm.LLMError as e:
+        return redirect(f"/settings?error={str(e)[:120]}")
+    return redirect(f"/settings?reindexed={n}")
+
+
+@app.post("/api/ollama/test")
+def ollama_test():
+    try:
+        secs, reply = llm.ping()
+    except llm.LLMError as e:
+        return JSONResponse({"ok": False, "message": str(e)})
+    return {"ok": True, "model": db.get_settings()["chat_model"], "seconds": secs, "reply": reply}
+
+
+@app.get("/settings/backup.zip")
+def settings_backup(background: BackgroundTasks):
+    """A copy of everything Scholia stores (database and uploaded files). Stays on this computer."""
+    tmp = Path(tempfile.mkdtemp(prefix="scholia-backup-"))
+    snap = tmp / "scholia.db"
+    src = sqlite3.connect(db.DB_PATH)
+    dst = sqlite3.connect(snap)
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+    out = tmp / "Scholia-backup.zip"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(snap, "scholia.db")
+        for f in sorted(db.UPLOADS.glob("*")):
+            z.write(f, f"uploads/{f.name}")
+    background.add_task(shutil.rmtree, tmp, True)
+    return FileResponse(out, filename="Scholia-backup.zip", media_type="application/zip")
 
 
 @app.get("/api/ollama/status")

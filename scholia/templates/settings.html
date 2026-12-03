@@ -1,22 +1,77 @@
 {% extends "base.html" %}{% block title %}Settings · Scholia{% endblock %}
 {% block content %}
-<header class="page-head"><div><h1>Settings</h1></div></header>
-{% if saved %}<div class="notice ok">Saved.</div>{% endif %}{% if error %}<div class="notice warn">{{ error }}</div>{% endif %}
+<header class="page-head"><div><h1>Settings</h1><p class="muted">Appearance, models, and your data.</p></div></header>
+{% if saved %}<div class="notice ok">Saved.</div>{% endif %}
+{% if reindexed >= 0 %}<div class="notice ok">Re-indexed {{ reindexed }} source{{ '' if reindexed == 1 else 's' }}.</div>{% endif %}
+{% if error %}<div class="notice warn">{{ error }}</div>{% endif %}
 {% if not status.ok %}<div class="notice warn">Cannot reach Ollama: {{ status.error }}</div>{% include "_setup.html" %}{% endif %}
-<form method="post" action="/settings" class="card form">
-  <label>Ollama address (must be on this computer)<input name="ollama_url" value="{{ settings.ollama_url }}"></label>
-  <label>Chat model
-    <input name="chat_model" list="chat-models" value="{{ settings.chat_model }}">
-    <datalist id="chat-models">{% for m in status.details if m.kind == 'chat' %}<option value="{{ m.name }}">{{ m.size_gb }} GB</option>{% endfor %}</datalist></label>
-  <label>Embedding model
-    <input name="embed_model" list="embed-models" value="{{ settings.embed_model }}">
-    <datalist id="embed-models">{% for m in status.details if m.kind == 'embed' %}<option value="{{ m.name }}">{{ m.size_gb }} GB</option>{% endfor %}</datalist></label>
-  <div class="grid3">
-    <label>Creativity (0 = strict)<input name="temperature" value="{{ settings.temperature }}"></label>
-    <label>Context window (tokens)<input name="num_ctx" value="{{ settings.num_ctx }}"></label>
-    <label>Reasoning mode<select name="thinking"><option value="off" {{ 'selected' if settings.thinking != 'on' }}>Off (faster)</option><option value="on" {{ 'selected' if settings.thinking == 'on' }}>On (slower)</option></select></label>
-  </div>
-  <div class="row"><button class="btn primary">Save</button></div>
+
+<form method="post" action="/settings" class="form" id="settings-form">
+  <section class="card form">
+    <h3>Appearance</h3>
+    <div class="themes" role="radiogroup" aria-label="Colour theme">
+      {% for k, label in themes.items() %}
+      <label class="theme"><input type="radio" name="theme" value="{{ k }}" {{ 'checked' if settings.theme == k }}>
+        <span class="sw" {% if k != 'auto' %}data-theme="{{ k }}"{% endif %}><i></i><i></i><i></i></span>
+        <span>{{ label }}</span></label>
+      {% endfor %}
+    </div>
+    <label>Text size
+      <select name="text_size">{% for k, label in text_sizes.items() %}<option value="{{ k }}" {{ 'selected' if settings.text_size == k }}>{{ label }}</option>{% endfor %}</select></label>
+  </section>
+
+  <section class="card form">
+    <h3>New projects</h3>
+    <p class="muted">What a new project starts with. You can still change both for each project.</p>
+    <div class="grid2">
+      <label>Default level
+        <select name="default_level">{% for k in level_order %}<option value="{{ k }}" {{ 'selected' if settings.default_level == k }}>{{ levels[k].label }}</option>{% endfor %}</select></label>
+      <label>Default citation style
+        <select name="default_style">{% for k, v in styles.items() %}<option value="{{ k }}" {{ 'selected' if settings.default_style == k }}>{{ v }}</option>{% endfor %}</select></label>
+    </div>
+  </section>
+
+  <section class="card form">
+    <h3>Model</h3>
+    <label>Ollama address (must be on this computer)<input name="ollama_url" value="{{ settings.ollama_url }}"></label>
+    <label>Chat model
+      <input name="chat_model" id="chat-model" list="chat-models" value="{{ settings.chat_model }}"></label>
+    <datalist id="chat-models">{% for m in status.details if m.kind == 'chat' %}<option value="{{ m.name }}">{{ m.size_gb }} GB</option>{% endfor %}</datalist>
+    {% if status.details %}<div class="row chips"><small>Installed:</small>
+      {% for m in status.details if m.kind == 'chat' %}<button type="button" class="btn sm" data-fill="#chat-model" data-value="{{ m.name }}">{{ m.name }} <small>{{ m.size_gb }} GB</small></button>{% endfor %}</div>{% endif %}
+    {% if status.ok and not status.chat_ready %}<div class="notice warn">The chat model <code>{{ settings.chat_model }}</code> is not installed.
+      {% if status.suggested_chat %}Installed alternative: <button type="button" class="btn sm" data-fill="#chat-model" data-value="{{ status.suggested_chat }}">{{ status.suggested_chat }}</button>{% endif %}</div>{% endif %}
+    <label>Embedding model (finds passages in your sources)
+      <input name="embed_model" list="embed-models" value="{{ settings.embed_model }}"></label>
+    <datalist id="embed-models">{% for m in status.details if m.kind == 'embed' %}<option value="{{ m.name }}">{{ m.size_gb }} GB</option>{% endfor %}</datalist>
+    <div class="grid3">
+      <label>Creativity (0 = strict)<input name="temperature" value="{{ settings.temperature }}"></label>
+      <label>Context window (tokens)<input name="num_ctx" value="{{ settings.num_ctx }}"></label>
+      <label>Reasoning mode
+        <select name="thinking">
+          <option value="off" {{ 'selected' if settings.thinking == 'off' }}>Off (fastest)</option>
+          <option value="auto" {{ 'selected' if settings.thinking == 'auto' }}>Auto (appraisal, synthesis, viva)</option>
+          <option value="on" {{ 'selected' if settings.thinking == 'on' }}>Always on (slowest)</option>
+        </select></label>
+    </div>
+    <p class="muted">Reasoning mode only affects models that support it.</p>
+  </section>
+  <div class="row"><button class="btn primary">Save settings</button>
+    <button type="button" class="btn" id="test-model">Test the saved model</button><span id="test-out" class="muted" role="status"></span></div>
 </form>
-<section class="card"><h3>Where is my data?</h3><p>Everything is stored in <code>~/Scholia-Data</code> (or the folder in <code>SCHOLIA_DATA</code>). Scholia only talks to Ollama on this computer; a code-level network guard blocks anything else.</p></section>
+
+<section class="card">
+  <h3>Source index</h3>
+  {% if stale %}
+  <p>{{ stale }} source{{ '' if stale == 1 else 's' }} {{ 'was' if stale == 1 else 'were' }} indexed with a different embedding model or older settings, so search is keyword-only for {{ 'it' if stale == 1 else 'them' }} until re-indexed.</p>
+  <form method="post" action="/settings/reindex" data-busy-form><button class="btn primary" data-busy="Re-indexing… this can take a while">Re-index {{ stale }} source{{ '' if stale == 1 else 's' }}</button></form>
+  {% else %}<p class="muted">All sources are indexed with the current embedding model.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h3>Your data</h3>
+  <p>Everything is stored in <code>{{ data_dir }}</code>. Scholia only talks to Ollama on this computer; a code-level network guard blocks anything else.</p>
+  <a class="btn" href="/settings/backup.zip">Download a backup</a>
+  <small class="muted">The database and your uploaded files, as one zip.</small>
+</section>
 {% endblock %}

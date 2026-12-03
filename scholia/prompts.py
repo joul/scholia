@@ -28,6 +28,7 @@ MODES = {
                 "and one common misunderstanding. End with 'Check yourself': two questions the user should be able to answer.",
     },
     "critique": {
+        "think": True,
         "label": "Appraise a paper", "needs": "docs", "k": 6,
         "blurb": "Critical appraisal of a study's question, design, evidence and limitations.",
         "placeholder": "Optional focus, e.g. 'is the sample adequate?'",
@@ -37,6 +38,7 @@ MODES = {
                 "Quote only what the source text shows; say 'not stated in the extract' when information is missing.",
     },
     "synthesize": {
+        "think": True,
         "label": "Synthesise sources", "needs": "docs", "k": 3,
         "blurb": "Find themes, agreements, conflicts and gaps across the sources you select.",
         "placeholder": "Optional: the question to synthesise around (defaults to your research question)",
@@ -61,6 +63,7 @@ MODES = {
                 "(5) Three prioritised next steps. Follow the writing policy strictly.",
     },
     "viva": {
+        "think": True,
         "label": "Exam / viva practice", "needs": "docs", "k": 3,
         "blurb": "Practice questions from your sources, with what a strong answer must cover.",
         "placeholder": "Optional topic focus, e.g. 'methodology' or 'limitations'",
@@ -128,6 +131,11 @@ MATRIX_FIELDS = [
     ("limitations", "Limitations"),
     ("relevance", "Relevance to my question"),
 ]
+
+
+def matrix_schema():
+    return {"type": "object", "properties": {k: {"type": "string"} for k, _ in MATRIX_FIELDS},
+            "required": [k for k, _ in MATRIX_FIELDS]}
 
 
 def matrix_messages(project, label, sources):

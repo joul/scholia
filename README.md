@@ -32,6 +32,7 @@ You choose the level per project and can change it any time. A new project also 
 | "What will they ask me in the viva?" | **Exam / viva practice** | Probing questions plus what a strong answer must cover, grounded in your sources. |
 | "Supervisor meeting tomorrow" | **Supervisor meeting prep** | Agenda from your plan and notes: progress, blockers, questions to ask. |
 | "I need my bibliography" | **References** | APA 7, Harvard, MLA 9, IEEE. Copy or download. |
+| "What did I ask about last week?" | **History** | Every Workbench conversation is saved per project. Search, reopen to continue, or delete one (or all). |
 | "Where did I put that idea?" | **Notes** | Save any output; write your own; export Markdown. |
 | "Am I on track?" | **Plan** | Milestones, due dates, status. |
 
@@ -57,7 +58,7 @@ Same approach as the NRW Profiling Hub it grew from:
 Python 3.10+ and Ollama, then:
 
 ```bash
-ollama pull llama3.1:8b          # chat (any capable chat model works)
+ollama pull gemma4:12b           # chat (any capable chat model works; Scholia finds what you already have)
 ollama pull nomic-embed-text     # finds the right passages
 ./run.sh                         # macOS / Linux   (Windows: run.bat)
 ```
@@ -74,9 +75,27 @@ The first run creates `.venv` and installs dependencies (about a minute); afterw
 
 > macOS may block the app the first time. Right-click it, choose **Open**, then **Open** again. If it fails to start, see `~/Scholia-Data/launcher.log`.
 
-The default chat model is `llama3.1:8b`. If you use another, choose it in **Settings** (installed models are suggested).
+If the default chat model is not installed, Scholia switches to the best installed one it recognises (never overriding a model you chose). You can pick any model in **Settings**, where **Test the saved model** checks it responds.
 
 **Modest laptop (8 GB RAM)?** Use `llama3.2:3b` and pick it in Settings. It is simpler but works. **More memory?** Larger models (14B+) give noticeably better appraisal and synthesis. Reasoning models work too; "Reasoning mode" in Settings is off by default for speed.
+
+## Settings
+
+**Appearance:** five colour themes (system, light, dark, sepia, ocean) with live preview, and three text sizes. **New projects:** default level and citation style. **Model:** Ollama address, chat and embedding model, creativity, context window, reasoning mode (off, auto for appraisal/synthesis/viva, or always on) and a model test. **Source index:** re-index sources when you change the embedding model. **Your data:** one-click backup (database and uploads) as a zip.
+
+## Answer checking
+
+After every answer that should rest on your sources, Scholia checks it mechanically: citation tags that point at nothing, quotations that are not in any source it was given, and answers with no citations. Problems are shown under the answer. This cannot prove a claim is right; you still check the cited page.
+
+## Choosing a model
+
+`eval/run.py` scores local models on grounded answers, declining when the library does not cover a question, resisting injected instructions, and structured matrix output:
+
+```bash
+./.venv/bin/python eval/run.py gemma4:12b qwen3.5:9b --embed nomic-embed-text
+```
+
+The corpus is invented; add cases from papers you know to `CASES`.
 
 ## Develop
 
@@ -85,7 +104,7 @@ python3 -m venv .venv && ./.venv/bin/pip install -r requirements-dev.txt
 ./.venv/bin/python -m pytest        # uses a fake Ollama, no model needed
 ```
 
-Layout: `scholia/levels.py` (level profiles) · `prompts.py` (integrity rules and modes) · `citations.py` · `library.py` (extract, chunk, search) · `llm.py` (Ollama client) · `app.py` (routes) · `templates/`, `static/`.
+Layout: `scholia/levels.py` (level profiles) · `prompts.py` (integrity rules and modes) · `verify.py` (answer check) · `citations.py` · `library.py` (extract, chunk, search) · `llm.py` (Ollama client) · `app.py` (routes) · `templates/`, `static/`.
 
 To add a mode, add an entry to `MODES` in `prompts.py`; the Workbench picks it up.
 

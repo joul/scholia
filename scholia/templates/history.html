@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block title %}History · Scholia{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>History</h1><p class="muted">Your past Workbench conversations for <strong>{{ project.name }}</strong>. Open one to continue it, or delete what you no longer need.</p></div>
+  {% if convs or q or fmode %}<form method="post" action="/history/clear" data-confirm="Delete {{ 'all ' + modes[fmode].label + ' conversations' if fmode else 'ALL conversations' }} in this project? This cannot be undone.">
+    <input type="hidden" name="mode" value="{{ fmode }}"><button class="btn danger">Delete {{ 'these' if fmode else 'all' }}</button></form>{% endif %}</header>
+<form method="get" class="row histbar">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search your conversations…" aria-label="Search conversations">
+  <select name="mode" aria-label="Filter by tool"><option value="">All tools</option>{% for k in mode_order %}<option value="{{ k }}" {{ 'selected' if k == fmode }}>{{ modes[k].label }}</option>{% endfor %}</select>
+  <button class="btn">Search</button>
+</form>
+{% if convs %}
+<ul class="hist">
+  {% for c in convs %}<li class="card hist-item">
+    <a class="hist-main" href="/work?conv={{ c.id }}">
+      <span class="hist-top"><span class="badge">{{ modes[c.mode].label if c.mode in modes else c.mode }}</span>
+        <small>{{ c.updated }} · {{ c.n_turns }} {{ 'exchange' if c.n_turns == 1 else 'exchanges' }}</small></span>
+      <strong>{{ c.title }}</strong>
+      <small class="hist-snip">{{ (c.first_answer or '')|replace('\n', ' ')|replace('#', '')|replace('*', '')|truncate(170) }}</small>
+    </a>
+    <form method="post" action="/history/{{ c.id }}/delete" data-confirm="Delete this conversation?"><button class="btn sm danger" aria-label="Delete conversation {{ c.title }}">Delete</button></form>
+  </li>{% endfor %}
+</ul>
+{% elif q or fmode %}<p class="empty">No conversations match. <a href="/history">Clear the search</a>.</p>
+{% else %}<p class="empty">Nothing here yet. Conversations you have in the <a href="/work">Workbench</a> are saved automatically.</p>{% endif %}
+{% endblock %}

@@ -18,14 +18,14 @@
   <form method="post" action="/projects/new" class="card form">
     <h2>Start your first project</h2>
     <label>What level are you working at?</label>
-    {{ level_picker('phd') }}
+    {{ level_picker(settings.default_level) }}
     <div class="grid2">
       <label>Project name<input name="name" placeholder="e.g. My thesis" required></label>
       <label>Field or discipline<input name="discipline" placeholder="e.g. Public health, Computer science"></label>
     </div>
     <label>Research question or topic (you can change it any time)
       <textarea name="question" rows="2" placeholder="What are you trying to find out?"></textarea></label>
-    <label>Citation style {{ style_select('apa') }}</label>
+    <label>Citation style {{ style_select(settings.default_style) }}</label>
     <button class="btn primary">Create project</button>
   </form>
   {% include "_setup.html" %}
@@ -76,10 +76,10 @@
 </details>
 <details class="card"><summary>Start another project</summary>
   <form method="post" action="/projects/new" class="form">
-    {{ level_picker('phd') }}
+    {{ level_picker(settings.default_level) }}
     <div class="grid2"><label>Project name<input name="name" required></label><label>Field or discipline<input name="discipline"></label></div>
     <label>Research question<textarea name="question" rows="2"></textarea></label>
-    <label>Citation style {{ style_select('apa') }}</label>
+    <label>Citation style {{ style_select(settings.default_style) }}</label>
     <button class="btn">Create project</button>
   </form>
 </details>

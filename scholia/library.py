@@ -32,9 +32,21 @@ def extract_pages(path):
         return [(None, f.read())]
 
 
-def chunk(text, size=1200, overlap=200):
+def _is_heading(p):
+    return len(p) < 90 and "\n" not in p and len(p.split()) <= 12 and not p.endswith((".", "!", "?", ",", ";", ":"))
+
+
+def chunk(text, size=1800, overlap=250):
     text = re.sub(r"[ \t]+", " ", text)
-    paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    raw = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    paras, i = [], 0
+    while i < len(raw):          # keep a section heading together with the paragraph it introduces
+        if _is_heading(raw[i]) and i + 1 < len(raw):
+            paras.append(raw[i] + "\n" + raw[i + 1])
+            i += 2
+        else:
+            paras.append(raw[i])
+            i += 1
     chunks, cur = [], ""
     for p in paras:
         while len(p) > size:
@@ -113,9 +125,10 @@ def index_document(doc_id):
     for page, text in extract_pages(doc["stored_path"]):
         parts += [(page, c) for c in chunk(text)]
     model, note, vecs = db.get_settings()["embed_model"], "", None
+    tag = llm.embed_tag(model)
     if parts:
         try:
-            vecs = llm.embed([t for _, t in parts], model)
+            vecs = llm.embed([t for _, t in parts], model, kind="document")
             note = f"Semantic index ({model})"
         except llm.LLMError as e:
             note = f"Keyword index only: embeddings unavailable ({str(e)[:100]})"
@@ -126,7 +139,7 @@ def index_document(doc_id):
             c.execute("INSERT INTO chunks(doc_id, idx, page, text, embedding) VALUES (?,?,?,?,?)",
                       (doc_id, i, page, t, blob))
         c.execute("UPDATE documents SET n_chunks=?, embed_model=?, index_note=? WHERE id=?",
-                  (len(parts), model if vecs else None,
+                  (len(parts), tag if vecs else None,
                    note if parts else "No extractable text (a scanned PDF? it needs OCR first)", doc_id))
     return len(parts), note
 
@@ -159,14 +172,16 @@ def search(query, project_id, k=6, doc_ids=None):
     kw = np.array([sum((1 + math.log(t[w])) * math.log(1 + n / df[w]) for w in qt if t.get(w)) for t in toks])
     if kw.max() > 0:
         kw = kw / kw.max()
-    score, mode, model = kw, "keyword", db.get_settings()["embed_model"]
-    if any(r["embedding"] is not None and r["embed_model"] == model for r in rows):
+    model = db.get_settings()["embed_model"]
+    tag = llm.embed_tag(model)
+    score, mode = kw, "keyword"
+    if any(r["embedding"] is not None and r["embed_model"] == tag for r in rows):
         try:
-            qv = np.asarray(llm.embed([query], model)[0], dtype=np.float32)
+            qv = np.asarray(llm.embed([query], model, kind="query")[0], dtype=np.float32)
             qn = np.linalg.norm(qv) or 1
             sem = np.zeros(n)
             for i, r in enumerate(rows):
-                if r["embedding"] is not None and r["embed_model"] == model:
+                if r["embedding"] is not None and r["embed_model"] == tag:
                     v = np.frombuffer(r["embedding"], dtype=np.float32)
                     sem[i] = float(v @ qv / ((np.linalg.norm(v) * qn) or 1))
             score, mode = 0.75 * sem + 0.25 * kw, "hybrid (semantic + keyword)"
@@ -188,3 +203,17 @@ def search_per_doc(query, project_id, doc_ids, per_doc):
             h = [{**r, "score": 0.0} for r in first]
         hits += h
     return hits, mode
+
+
+def stale_documents():
+    """Documents whose index was built with a different embedding model or settings than the current one."""
+    tag = llm.embed_tag(db.get_settings()["embed_model"])
+    return db.q("SELECT id, title FROM documents WHERE n_chunks > 0 AND (embed_model IS NULL OR embed_model != ?)", (tag,))
+
+
+def reindex_all():
+    done = 0
+    for d in stale_documents():
+        index_document(d["id"])
+        done += 1
+    return done

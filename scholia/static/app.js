@@ -58,31 +58,106 @@ if (pill) fetch("/api/ollama/status").then(r => r.json()).then(s => {
   else { pill.classList.add("ok"); t.textContent = "Local model ready"; }
 }).catch(() => { pill.classList.add("bad"); $(".txt", pill).textContent = "Model offline"; });
 
+/* ---- settings ---- */
+const sf = $("#settings-form");
+if (sf) {
+  const root = document.documentElement;
+  sf.addEventListener("change", e => {          // live preview; nothing is saved until you press Save
+    if (e.target.name === "theme") { if (e.target.value === "auto") root.removeAttribute("data-theme"); else root.dataset.theme = e.target.value; }
+    if (e.target.name === "text_size") root.dataset.size = e.target.value;
+  });
+  sf.addEventListener("click", e => { const b = e.target.closest("[data-fill]"); if (b) $(b.dataset.fill).value = b.dataset.value; });
+  const tm = $("#test-model"), out = $("#test-out");
+  tm.addEventListener("click", async () => {
+    tm.disabled = true; out.textContent = "Asking the model…";
+    try { const r = await J("/api/ollama/test", "POST");
+      out.textContent = r.ok ? `${r.model} answered in ${r.seconds}s: “${r.reply}”` : r.message; }
+    catch (err) { out.textContent = err.message; } finally { tm.disabled = false; }
+  });
+}
+
 /* ---- workbench ---- */
 const work = $("#work");
 if (work) {
   const mode = work.dataset.mode, needs = work.dataset.needs, thread = $("#thread"), input = $("#work-input");
-  const run = $("#run"), stop = $("#stop"), state = $("#state"); let history = [], ctl = null;
+  const run = $("#run"), stop = $("#stop"), state = $("#state"), delBtn = $("#del-conv");
+  let convId = +work.dataset.conv || null, ctl = null;
   const boxes = () => $$("input[name=doc]", work);
+  const recent = () => $("#recent");
   const pre = work.dataset.pre; if (pre) boxes().forEach(b => b.checked = b.value === pre);
   const sa = $("[data-selectall]", work); if (sa) sa.addEventListener("click", () => { const all = boxes().every(b => b.checked); boxes().forEach(b => b.checked = !all); });
-  const clr = $("#clear"); if (clr) clr.addEventListener("click", () => { history = []; thread.innerHTML = ""; });
+
+  const setConv = id => {
+    convId = id; delBtn.hidden = !id;
+    try { window.history.replaceState(null, "", id ? `/work?mode=${mode}&conv=${id}` : `/work?mode=${mode}`); } catch (e) {}
+  };
+  const reset = () => { setConv(null); thread.innerHTML = ""; const r = recent(); if (r) r.hidden = false; };
+  $("#clear").addEventListener("click", reset);
+  delBtn.addEventListener("click", async () => {
+    if (!convId || !confirm("Delete this conversation? This cannot be undone.")) return;
+    await J("/api/conversations/" + convId, "DELETE"); reset();
+  });
   stop.addEventListener("click", () => ctl && ctl.abort());
+
+  const renderSources = (ul, items) => {
+    ul.innerHTML = items.length ? "<li><strong>Sources used</strong></li>" + items.map(s =>
+      `<li id="src-${s.n}"><a class="cite" href="#src-${s.n}">S${s.n}</a> <a href="/library/${s.doc_id}">${esc(s.title || "")}</a> <small>${esc(s.label)}${s.page ? ", p. " + s.page : ""}</small></li>`).join("") : "";
+  };
+  const verifyBox = v => {
+    if (!v || !v.checked) return null;
+    const issues = [];
+    if (v.unknown_tags.length) issues.push(`It cites ${v.unknown_tags.map(n => "[S" + n + "]").join(", ")}, which ${v.unknown_tags.length > 1 ? "are" : "is"} not among the sources it was given.`);
+    v.unverified_quotes.forEach(q => issues.push(`This quotation was not found in the sources: “${esc(q)}”`));
+    if (v.uncited) issues.push("It cites no sources. Treat it as general knowledge, not as what your library says.");
+    const box = document.createElement("div");
+    box.className = "verify notice" + (issues.length ? " warn" : "");
+    box.innerHTML = issues.length ? "<strong>Check this answer</strong><ul>" + issues.map(i => `<li>${i}</li>`).join("") + "</ul>"
+      : `Citation check passed: ${v.tags} citation${v.tags === 1 ? "" : "s"} point to sources it was given and every quotation was found. This does not prove the claims are right.`;
+    return box;
+  };
+  const addTools = (turn, text, full) => {
+    const tools = document.createElement("div"); tools.className = "tools";
+    tools.innerHTML = `<button class="btn sm" data-a="save">Save to notes</button><button class="btn sm" data-a="copy">Copy</button><small class="muted">Check claims against the cited source before relying on them.</small>`;
+    tools.addEventListener("click", async ev => {
+      const a = ev.target.dataset.a;
+      if (a === "copy") { navigator.clipboard.writeText(full); ev.target.textContent = "Copied"; }
+      if (a === "save") { await J("/api/notes", "POST", {title: (text || mode).slice(0, 80), body: full, kind: mode}); ev.target.textContent = "Saved ✓"; ev.target.disabled = true; }
+    });
+    turn.append(tools);
+  };
+  const renderTurn = t => {            // a saved exchange, drawn the same way as a live one
+    const turn = document.createElement("div"); turn.className = "turn";
+    if (t.input) turn.innerHTML = `<div class="turn user">${esc(t.input)}</div>`;
+    const ans = document.createElement("div"); ans.className = "answer"; ans.innerHTML = md(t.answer);
+    const srcs = document.createElement("ul"); srcs.className = "plain srcs"; renderSources(srcs, t.sources || []);
+    turn.append(ans, srcs); const vb = verifyBox(t.verify); if (vb) turn.append(vb);
+    addTools(turn, t.input, t.answer); thread.prepend(turn);
+  };
+
+  if (convId) {                         // reopening a saved conversation
+    fetch("/api/conversations/" + convId).then(r => r.ok ? r.json() : Promise.reject()).then(c => {
+      c.turns.forEach(renderTurn);
+      const last = c.turns[c.turns.length - 1];
+      if (last && last.doc_ids) boxes().forEach(b => b.checked = last.doc_ids.includes(+b.value));
+    }).catch(() => { setConv(null); });
+  }
+
   $("#work-form").addEventListener("submit", async e => {
     e.preventDefault();
     const text = input.value.trim(), ids = boxes().filter(b => b.checked).map(b => +b.value);
     if (needs !== "docs" && needs !== "library" && mode !== "meeting" && !text) return;
+    const r0 = recent(); if (r0) r0.hidden = true;
     const turn = document.createElement("div"); turn.className = "turn";
     if (text) turn.innerHTML = `<div class="turn user">${esc(text)}</div>`;
     const ans = document.createElement("div"); ans.className = "answer"; ans.innerHTML = "<p class='muted'>Reading your sources…</p>";
     const srcs = document.createElement("ul"); srcs.className = "plain srcs";
     turn.append(ans, srcs); thread.prepend(turn);
     run.disabled = true; stop.hidden = false; state.textContent = ""; ctl = new AbortController();
-    let full = "", sources = [];
+    let full = "";
     const draw = () => { ans.innerHTML = md(full) || "<p class='muted'>Thinking…</p>"; };
     try {
       const r = await fetch("/api/work", {method: "POST", headers: {"Content-Type": "application/json"}, signal: ctl.signal,
-        body: JSON.stringify({mode, input: text, doc_ids: ids, history: history.slice(-6)})});
+        body: JSON.stringify({mode, input: text, doc_ids: ids, conversation_id: convId})});
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
       const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
       for (;;) {
@@ -90,24 +165,14 @@ if (work) {
         buf += dec.decode(value, {stream: true}); const parts = buf.split("\n"); buf = parts.pop();
         for (const line of parts) {
           if (!line.trim()) continue; const ev = JSON.parse(line);
-          if (ev.type === "sources") {
-            sources = ev.items; state.textContent = ev.mode ? `Search: ${ev.mode}` : "";
-            srcs.innerHTML = sources.length ? "<li><strong>Sources used</strong></li>" + sources.map(s =>
-              `<li id="src-${s.n}"><a class="cite" href="#src-${s.n}">S${s.n}</a> <a href="/library/${s.doc_id}">${esc(s.title || "")}</a> <small>${esc(s.label)}${s.page ? ", p. " + s.page : ""}</small></li>`).join("") : "";
-          } else if (ev.type === "token") { full += ev.t; draw(); }
+          if (ev.type === "sources") { state.textContent = ev.mode ? `Search: ${ev.mode}` : ""; renderSources(srcs, ev.items); }
+          else if (ev.type === "conversation") { setConv(ev.id); }
+          else if (ev.type === "token") { full += ev.t; draw(); }
+          else if (ev.type === "verify") { const vb = verifyBox(ev); if (vb) turn.append(vb); }
           else if (ev.type === "error") { throw new Error(ev.message); }
         }
       }
-      draw();
-      if (mode === "ask" || mode === "explain") { history.push({role: "user", content: text}, {role: "assistant", content: full}); }
-      const tools = document.createElement("div"); tools.className = "tools";
-      tools.innerHTML = `<button class="btn sm" data-a="save">Save to notes</button><button class="btn sm" data-a="copy">Copy</button><small class="muted">Check claims against the cited source before relying on them.</small>`;
-      tools.addEventListener("click", async ev => {
-        const a = ev.target.dataset.a;
-        if (a === "copy") { navigator.clipboard.writeText(full); ev.target.textContent = "Copied"; }
-        if (a === "save") { await J("/api/notes", "POST", {title: (text || mode).slice(0, 80), body: full, kind: mode}); ev.target.textContent = "Saved ✓"; ev.target.disabled = true; }
-      });
-      turn.append(tools);
+      draw(); addTools(turn, text, full);
       if (needs === "library" || mode === "rq") input.value = "";
     } catch (err) {
       if (err.name === "AbortError") { draw(); } else { ans.innerHTML = `<p class="notice warn">${esc(err.message)}</p>`; }

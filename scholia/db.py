@@ -32,6 +32,14 @@ CREATE TABLE IF NOT EXISTS notes (
 CREATE TABLE IF NOT EXISTS milestones (
   id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
   title TEXT NOT NULL, due TEXT, status TEXT DEFAULT 'To do', position INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS conversations (
+  id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+  mode TEXT NOT NULL, title TEXT, created TEXT, updated TEXT);
+CREATE TABLE IF NOT EXISTS turns (
+  id INTEGER PRIMARY KEY, conv_id INTEGER REFERENCES conversations(id) ON DELETE CASCADE,
+  input TEXT, answer TEXT, sources TEXT, verify TEXT, doc_ids TEXT, created TEXT);
+CREATE INDEX IF NOT EXISTS ix_conv_project ON conversations(project_id, updated);
+CREATE INDEX IF NOT EXISTS ix_turns_conv ON turns(conv_id);
 CREATE INDEX IF NOT EXISTS ix_chunks_doc ON chunks(doc_id);
 CREATE INDEX IF NOT EXISTS ix_docs_project ON documents(project_id);
 """
@@ -42,7 +50,11 @@ DEFAULT_SETTINGS = {
     "embed_model": "nomic-embed-text",
     "temperature": "0.2",
     "num_ctx": "8192",
-    "thinking": "off",
+    "thinking": "off",          # off | on | auto (auto = reasoning only for appraisal, synthesis, viva)
+    "theme": "auto",
+    "text_size": "medium",
+    "default_level": "phd",
+    "default_style": "apa",
     "active_project": "",
 }
 

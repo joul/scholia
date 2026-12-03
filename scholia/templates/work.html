@@ -1,11 +1,12 @@
 {% extends "base.html" %}{% block title %}Workbench · Scholia{% endblock %}
 {% block content %}
-<header class="page-head"><div><h1>Workbench</h1><p class="muted">Working as <strong>{{ level.label }}</strong>. <a href="/#project-settings" data-open-settings>Change level</a></p></div></header>
+<header class="page-head"><div><h1>Workbench</h1><p class="muted">Working as <strong>{{ level.label }}</strong>. <a href="/#project-settings" data-open-settings>Change level</a></p></div>
+  <div class="row"><a class="btn" href="/history">History</a></div></header>
 <div class="modes" role="tablist">
   {% for k in mode_order %}<a role="tab" href="/work?mode={{ k }}" class="{{ 'on' if k == mode }}">{{ modes[k].label }}</a>{% endfor %}
 </div>
 {% set m = modes[mode] %}
-<div class="workgrid" id="work" data-mode="{{ mode }}" data-needs="{{ m.needs }}" data-pre="{{ preselect }}">
+<div class="workgrid" id="work" data-mode="{{ mode }}" data-needs="{{ m.needs }}" data-pre="{{ preselect }}" data-conv="{{ conv.id if conv else '' }}">
   {% if m.needs != 'none' %}
   <aside class="card picker">
     <h3>{{ 'Choose sources' if m.needs == 'docs' else 'Limit to (optional)' }}</h3>
@@ -23,10 +24,14 @@
       <div class="row">
         <button class="btn primary" id="run" type="submit">{{ 'Run' if m.needs == 'docs' or mode in ('rq','writing','meeting') else 'Ask' }}</button>
         <button class="btn" id="stop" type="button" hidden>Stop</button>
-        {% if mode in ('ask','explain') %}<button class="btn" id="clear" type="button">New conversation</button>{% endif %}
+        <button class="btn" id="clear" type="button">New conversation</button>
+        <button class="btn danger" id="del-conv" type="button" {{ '' if conv else 'hidden' }}>Delete conversation</button>
         <span class="muted" id="state"></span>
       </div>
     </form>
+    {% if recent %}<div id="recent" class="recent"><small class="muted">Pick up where you left off</small>
+      <ul class="plain">{% for r in recent %}<li><a href="/work?conv={{ r.id }}">{{ r.title|truncate(80) }}</a><small>{{ r.updated }}</small></li>{% endfor %}</ul>
+      <a href="/history?mode={{ mode }}">All history →</a></div>{% endif %}
     <div id="thread"></div>
   </section>
 </div>

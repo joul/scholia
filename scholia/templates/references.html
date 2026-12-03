@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}References · Scholia{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>References</h1><p class="muted">Built from the details you checked, by code, not by AI. If a field is missing it stays missing.</p></div>
+  <div class="row"><button class="btn" data-copy="#reflist">Copy all</button><a class="btn" href="/references.md?style={{ st }}">Download .md</a></div></header>
+<div class="modes">{% for k, v in styles.items() %}<a href="/references?style={{ k }}" class="{{ 'on' if k == st }}">{{ v }}</a>{% endfor %}</div>
+{% if incomplete %}<div class="notice warn"><strong>{{ incomplete|length }} incomplete:</strong>
+  {% for i in incomplete %}<a href="/library/{{ i.id }}">{{ i.title|truncate(40) }}</a> ({{ i.missing|join(', ') }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+{% if refs %}<div id="reflist" class="reflist">{% for r in refs %}<p class="ref" data-md>{{ r }}</p>{% endfor %}</div>
+{% else %}<p class="empty">No sources yet.</p>{% endif %}
+{% endblock %}

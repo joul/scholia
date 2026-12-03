@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block title %}{{ d.title }} · Scholia{% endblock %}
+{% block content %}
+<p><a href="/library">← Library</a></p>
+<header class="page-head"><div><h1>{{ d.title or d.filename }}</h1><p class="muted">{{ d.filename }} · {{ d.n_chunks or 0 }} passages · {{ d.index_note }}</p></div>
+  <div class="row"><a class="btn" href="/library/{{ d.id }}/file">Open file</a><a class="btn primary" href="/work?mode=critique&doc={{ d.id }}">Appraise</a></div></header>
+{% if is_new %}<div class="notice">Scholia filled these details automatically from the file. <strong>Please check them</strong>: your reference list is built from this form, and it never guesses.</div>{% endif %}
+{% if request.query_params.get('saved') %}<div class="notice ok">Saved.</div>{% endif %}
+<form method="post" action="/library/{{ d.id }}" class="card form">
+  <div class="grid2">
+    <label>Type<select name="kind">{% for k, v in [('article','Journal article'),('book','Book'),('web','Web page')] %}<option value="{{ k }}" {{ 'selected' if d.kind == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label>Year<input name="year" value="{{ d.year or '' }}" placeholder="2021"></label>
+  </div>
+  <label>Title<input name="title" value="{{ d.title or '' }}" required></label>
+  <label>Authors (one per line: <code>Family, Given</code>)<textarea name="authors" rows="3">{{ d.authors or '' }}</textarea></label>
+  <label>Journal, publisher or website<input name="venue" value="{{ d.venue or '' }}"></label>
+  <div class="grid3"><label>Volume<input name="volume" value="{{ d.volume or '' }}"></label><label>Issue<input name="issue" value="{{ d.issue or '' }}"></label><label>Pages<input name="pages" value="{{ d.pages or '' }}" placeholder="45-67"></label></div>
+  <div class="grid2"><label>DOI<input name="doi" value="{{ d.doi or '' }}"></label><label>URL (if no DOI)<input name="url" value="{{ d.url or '' }}"></label></div>
+  {% if missing %}<p class="notice warn">Missing for a complete reference: {{ missing|join(', ') }}.</p>{% endif %}
+  <div class="preview"><small class="muted">Preview ({{ styles[project.style] }})</small><p class="ref" data-md>{{ ref }}</p><small class="muted">In text: {{ intext }}</small></div>
+  <div class="row"><button class="btn primary">Save details</button></div>
+</form>
+<div class="row">
+  <form method="post" action="/library/{{ d.id }}/reindex"><button class="btn" data-busy="Re-indexing…">Re-index text</button></form>
+  <form method="post" action="/library/{{ d.id }}/delete" data-confirm="Remove this source from your library?"><button class="btn danger">Remove from library</button></form>
+</div>
+{% endblock %}

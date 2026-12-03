@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% macro level_picker(selected) %}
+<div class="levels">
+  {% for k in level_order %}
+  <label class="lvl"><input type="radio" name="level" value="{{ k }}" {{ 'checked' if k == selected }}>
+    <span><strong>{{ levels[k].label }}</strong><small>{{ levels[k].who }}</small></span></label>
+  {% endfor %}
+</div>
+{% endmacro %}
+{% macro style_select(selected) %}
+<select name="style">{% for k, v in styles.items() %}<option value="{{ k }}" {{ 'selected' if k == selected }}>{{ v }}</option>{% endfor %}</select>
+{% endmacro %}
+{% block content %}
+{% if not project %}
+<section class="hero">
+  <h1>Welcome to Scholia</h1>
+  <p class="lead">A research assistant that runs on your own computer. It reads <em>your</em> sources, answers with citations, and never makes up a reference. Tell it who you are and it adapts.</p>
+  <form method="post" action="/projects/new" class="card form">
+    <h2>Start your first project</h2>
+    <label>What level are you working at?</label>
+    {{ level_picker('phd') }}
+    <div class="grid2">
+      <label>Project name<input name="name" placeholder="e.g. My thesis" required></label>
+      <label>Field or discipline<input name="discipline" placeholder="e.g. Public health, Computer science"></label>
+    </div>
+    <label>Research question or topic (you can change it any time)
+      <textarea name="question" rows="2" placeholder="What are you trying to find out?"></textarea></label>
+    <label>Citation style {{ style_select('apa') }}</label>
+    <button class="btn primary">Create project</button>
+  </form>
+  {% include "_setup.html" %}
+</section>
+{% else %}
+<header class="page-head">
+  <div><h1>{{ project.name }}</h1>
+  <p class="muted">{{ level.label }}{% if project.discipline %} · {{ project.discipline }}{% endif %}</p></div>
+</header>
+{% if project.question %}<blockquote class="rq"><small>Research question</small>{{ project.question }}</blockquote>
+{% else %}<div class="notice">You have not set a research question yet. Try <a href="/work?mode=rq">Sharpen my question</a>.</div>{% endif %}
+{% if not llm.ok %}{% include "_setup.html" %}{% endif %}
+
+<section class="stats">
+  <a class="stat" href="/library"><b>{{ stats.sources }}</b><span>sources</span></a>
+  <a class="stat" href="/notes"><b>{{ stats.notes }}</b><span>notes</span></a>
+  <a class="stat" href="/plan"><b>{{ stats.done }}/{{ stats.total }}</b><span>milestones done</span></a>
+</section>
+
+<h2>What do you need today?</h2>
+<section class="tiles">
+  {% for k in mode_order %}<a class="tile" href="/work?mode={{ k }}"><strong>{{ modes[k].label }}</strong><small>{{ modes[k].blurb }}</small></a>{% endfor %}
+</section>
+
+<div class="cols">
+  <section class="card"><h3>Plan</h3>
+    <ul class="plain">{% for m in milestones[:6] %}<li class="ms {{ m.status|replace(' ','-')|lower }}"><span>{{ m.title }}</span><small>{{ m.status }}{% if m.due %} · {{ m.due }}{% endif %}</small></li>{% endfor %}</ul>
+    <a href="/plan">Open plan →</a></section>
+  <section class="card"><h3>Recent notes</h3>
+    {% if recent_notes %}<ul class="plain">{% for n in recent_notes %}<li><a href="/notes#n{{ n.id }}">{{ n.title }}</a><small>{{ n.created }}</small></li>{% endfor %}</ul>
+    {% else %}<p class="muted">Save any answer from the Workbench and it appears here.</p>{% endif %}</section>
+</div>
+
+<details class="card" id="project-settings"><summary>Project settings and level</summary>
+  <form method="post" action="/projects/{{ project.id }}/update" class="form">
+    <label>Level (changes how Scholia explains and what help it offers)</label>
+    {{ level_picker(project.level) }}
+    <div class="grid2">
+      <label>Project name<input name="name" value="{{ project.name }}" required></label>
+      <label>Field or discipline<input name="discipline" value="{{ project.discipline or '' }}"></label>
+    </div>
+    <label>Research question<textarea name="question" rows="2">{{ project.question or '' }}</textarea></label>
+    <label>Citation style {{ style_select(project.style) }}</label>
+    <div class="row"><button class="btn primary">Save</button></div>
+  </form>
+  <form method="post" action="/projects/{{ project.id }}/delete" data-confirm="Delete this project, its sources and notes? This cannot be undone.">
+    <button class="btn danger">Delete project</button></form>
+</details>
+<details class="card"><summary>Start another project</summary>
+  <form method="post" action="/projects/new" class="form">
+    {{ level_picker('phd') }}
+    <div class="grid2"><label>Project name<input name="name" required></label><label>Field or discipline<input name="discipline"></label></div>
+    <label>Research question<textarea name="question" rows="2"></textarea></label>
+    <label>Citation style {{ style_select('apa') }}</label>
+    <button class="btn">Create project</button>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

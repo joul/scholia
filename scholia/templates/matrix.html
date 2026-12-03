@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block title %}Literature matrix · Scholia{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Literature matrix</h1><p class="muted">One row per source: the standard way to compare studies. Rows are drafted by the local model from the paper's text. <strong>Check and edit every cell.</strong></p></div>
+  <div class="row"><button class="btn primary" id="fill-all">Fill empty rows</button><a class="btn" href="/matrix.csv">Download CSV</a></div></header>
+<div id="matrix-state" class="muted"></div>
+{% if rows %}
+<div class="scroll"><table class="tbl matrix">
+  <thead><tr><th>Source</th>{% for k, lab in fields %}<th>{{ lab }}</th>{% endfor %}<th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}<tr data-doc="{{ r.id }}">
+    <td class="src"><a href="/library/{{ r.id }}"><strong>{{ r.title|truncate(60) }}</strong></a><small>{{ r.cite }}</small></td>
+    {% for k, lab in fields %}<td class="cell" contenteditable="plaintext-only" data-k="{{ k }}">{{ r.row[k] if r.row else '' }}</td>{% endfor %}
+    <td><button class="btn sm fill" type="button">{{ 'Redo' if r.row else 'Fill' }}</button></td>
+  </tr>{% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="empty">Add sources to your <a href="/library">library</a> first.</p>{% endif %}
+{% endblock %}

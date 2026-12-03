@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Notes · Scholia{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Notes</h1><p class="muted">Your research notebook. Save any Workbench output here, or write your own.</p></div>
+  <a class="btn" href="/notes.md">Download .md</a></header>
+<form id="note-new" class="card form"><input name="title" placeholder="Title (optional)"><textarea name="body" rows="3" placeholder="Write a note…" required></textarea><div class="row"><button class="btn primary">Add note</button></div></form>
+{% for n in notes %}
+<article class="card note" id="n{{ n.id }}" data-id="{{ n.id }}">
+  <input class="nt" value="{{ n.title }}"><small class="muted">{{ n.created }} · {{ n.kind }}</small>
+  <textarea class="nb" rows="6">{{ n.body }}</textarea>
+  <div class="row"><button class="btn sm save" type="button">Save</button><button class="btn sm danger del" type="button">Delete</button><span class="muted st"></span></div>
+</article>
+{% else %}<p class="empty">No notes yet.</p>{% endfor %}
+{% endblock %}

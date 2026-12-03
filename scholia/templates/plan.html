@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}Plan · Scholia{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Plan</h1><p class="muted">Milestones for {{ level.label }} work. Edit freely. The supervisor-meeting helper reads this.</p></div></header>
+<div id="ms">
+{% for m in milestones %}<div class="msrow" data-id="{{ m.id }}">
+  <input class="mt" value="{{ m.title }}" aria-label="Milestone">
+  <input class="md" type="date" value="{{ m.due or '' }}" aria-label="Due date">
+  <select class="mst" aria-label="Status">{% for s in statuses %}<option {{ 'selected' if s == m.status }}>{{ s }}</option>{% endfor %}</select>
+  <button class="btn sm danger del" type="button" aria-label="Delete">✕</button></div>{% endfor %}
+</div>
+<form id="ms-new" class="row"><input name="title" placeholder="Add a milestone…" required><button class="btn">Add</button></form>
+{% endblock %}

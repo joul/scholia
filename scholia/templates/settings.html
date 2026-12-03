@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}Settings · Scholia{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Settings</h1></div></header>
+{% if saved %}<div class="notice ok">Saved.</div>{% endif %}{% if error %}<div class="notice warn">{{ error }}</div>{% endif %}
+{% if not status.ok %}<div class="notice warn">Cannot reach Ollama: {{ status.error }}</div>{% include "_setup.html" %}{% endif %}
+<form method="post" action="/settings" class="card form">
+  <label>Ollama address (must be on this computer)<input name="ollama_url" value="{{ settings.ollama_url }}"></label>
+  <label>Chat model
+    <input name="chat_model" list="chat-models" value="{{ settings.chat_model }}">
+    <datalist id="chat-models">{% for m in status.details if m.kind == 'chat' %}<option value="{{ m.name }}">{{ m.size_gb }} GB</option>{% endfor %}</datalist></label>
+  <label>Embedding model
+    <input name="embed_model" list="embed-models" value="{{ settings.embed_model }}">
+    <datalist id="embed-models">{% for m in status.details if m.kind == 'embed' %}<option value="{{ m.name }}">{{ m.size_gb }} GB</option>{% endfor %}</datalist></label>
+  <div class="grid3">
+    <label>Creativity (0 = strict)<input name="temperature" value="{{ settings.temperature }}"></label>
+    <label>Context window (tokens)<input name="num_ctx" value="{{ settings.num_ctx }}"></label>
+    <label>Reasoning mode<select name="thinking"><option value="off" {{ 'selected' if settings.thinking != 'on' }}>Off (faster)</option><option value="on" {{ 'selected' if settings.thinking == 'on' }}>On (slower)</option></select></label>
+  </div>
+  <div class="row"><button class="btn primary">Save</button></div>
+</form>
+<section class="card"><h3>Where is my data?</h3><p>Everything is stored in <code>~/Scholia-Data</code> (or the folder in <code>SCHOLIA_DATA</code>). Scholia only talks to Ollama on this computer; a code-level network guard blocks anything else.</p></section>
+{% endblock %}

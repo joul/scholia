@@ -1,0 +1,154 @@
+(() => {
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => s.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const J = (url, method, body) => fetch(url, {method, headers: {"Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined})
+  .then(async r => { if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch (e) {} throw new Error(m); } return r.json(); });
+
+/* ---- small, safe markdown renderer: everything is escaped first, so model output can never inject HTML ---- */
+function inline(s) {
+  s = esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|\W)_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+  return s.replace(/\[S(\d+)\]/g, (m, n) => `<a class="cite" href="#src-${n}" data-n="${n}">S${n}</a>`);
+}
+function md(text) {
+  const lines = text.replace(/\r/g, "").split("\n"); let out = "", i = 0, list = null;
+  const close = () => { if (list) { out += `</${list}>`; list = null; } };
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (/^\s*\|.*\|\s*$/.test(l) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || "")) {
+      close(); const row = x => x.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      out += "<table><thead><tr>" + row(l).map(c => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>"; i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { out += "<tr>" + row(lines[i]).map(c => `<td>${inline(c)}</td>`).join("") + "</tr>"; i++; }
+      out += "</tbody></table>"; continue;
+    }
+    if ((m = l.match(/^(#{1,4})\s+(.*)/))) { close(); out += `<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`; }
+    else if ((m = l.match(/^\s*[-*•]\s+(.*)/))) { if (list !== "ul") { close(); out += "<ul>"; list = "ul"; } out += `<li>${inline(m[1])}</li>`; }
+    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))) { if (list !== "ol") { close(); out += "<ol>"; list = "ol"; } out += `<li>${inline(m[1])}</li>`; }
+    else if ((m = l.match(/^>\s?(.*)/))) { close(); out += `<blockquote>${inline(m[1])}</blockquote>`; }
+    else if (/^\s*---+\s*$/.test(l)) { close(); out += "<hr>"; }
+    else if (!l.trim()) { close(); }
+    else { close(); out += `<p>${inline(l)}</p>`; }
+    i++;
+  }
+  close(); return out;
+}
+$$("[data-md]").forEach(el => { el.innerHTML = inline(el.textContent); });
+
+/* ---- generic ---- */
+document.addEventListener("submit", e => {
+  const f = e.target, c = f.dataset.confirm;
+  if (c && !confirm(c)) { e.preventDefault(); return; }
+  const b = $("[data-busy]", f); if (b) { b.dataset.t = b.textContent; b.textContent = b.dataset.busy; setTimeout(() => b.disabled = true, 0); }
+});
+document.addEventListener("click", e => {
+  const cp = e.target.closest("[data-copy]");
+  if (cp) { const t = $(cp.dataset.copy).innerText; navigator.clipboard.writeText(t).then(() => { cp.textContent = "Copied"; setTimeout(() => cp.textContent = "Copy all", 1500); }); }
+  const c = e.target.closest("a.cite");
+  if (c) { const t = document.getElementById("src-" + c.dataset.n); if (t) { e.preventDefault(); t.scrollIntoView({block: "center"}); t.classList.add("hl"); setTimeout(() => t.classList.remove("hl"), 1600); } }
+});
+const sw = $("[data-switch]"); if (sw) sw.addEventListener("change", () => fetch(`/projects/${sw.value}/activate`, {method: "POST"}).then(() => location.href = "/"));
+if (location.hash === "#project-settings") { const d = $("#project-settings"); if (d) d.open = true; }
+const pill = $("#llm-pill");
+if (pill) fetch("/api/ollama/status").then(r => r.json()).then(s => {
+  const t = $(".txt", pill);
+  if (!s.ok) { pill.classList.add("bad"); t.textContent = "Model offline: start Ollama"; }
+  else if (!s.chat_ready) { pill.classList.add("bad"); t.textContent = "Chat model not installed"; }
+  else { pill.classList.add("ok"); t.textContent = "Local model ready"; }
+}).catch(() => { pill.classList.add("bad"); $(".txt", pill).textContent = "Model offline"; });
+
+/* ---- workbench ---- */
+const work = $("#work");
+if (work) {
+  const mode = work.dataset.mode, needs = work.dataset.needs, thread = $("#thread"), input = $("#work-input");
+  const run = $("#run"), stop = $("#stop"), state = $("#state"); let history = [], ctl = null;
+  const boxes = () => $$("input[name=doc]", work);
+  const pre = work.dataset.pre; if (pre) boxes().forEach(b => b.checked = b.value === pre);
+  const sa = $("[data-selectall]", work); if (sa) sa.addEventListener("click", () => { const all = boxes().every(b => b.checked); boxes().forEach(b => b.checked = !all); });
+  const clr = $("#clear"); if (clr) clr.addEventListener("click", () => { history = []; thread.innerHTML = ""; });
+  stop.addEventListener("click", () => ctl && ctl.abort());
+  $("#work-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const text = input.value.trim(), ids = boxes().filter(b => b.checked).map(b => +b.value);
+    if (needs !== "docs" && needs !== "library" && mode !== "meeting" && !text) return;
+    const turn = document.createElement("div"); turn.className = "turn";
+    if (text) turn.innerHTML = `<div class="turn user">${esc(text)}</div>`;
+    const ans = document.createElement("div"); ans.className = "answer"; ans.innerHTML = "<p class='muted'>Reading your sources…</p>";
+    const srcs = document.createElement("ul"); srcs.className = "plain srcs";
+    turn.append(ans, srcs); thread.prepend(turn);
+    run.disabled = true; stop.hidden = false; state.textContent = ""; ctl = new AbortController();
+    let full = "", sources = [];
+    const draw = () => { ans.innerHTML = md(full) || "<p class='muted'>Thinking…</p>"; };
+    try {
+      const r = await fetch("/api/work", {method: "POST", headers: {"Content-Type": "application/json"}, signal: ctl.signal,
+        body: JSON.stringify({mode, input: text, doc_ids: ids, history: history.slice(-6)})});
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+      for (;;) {
+        const {value, done} = await rd.read(); if (done) break;
+        buf += dec.decode(value, {stream: true}); const parts = buf.split("\n"); buf = parts.pop();
+        for (const line of parts) {
+          if (!line.trim()) continue; const ev = JSON.parse(line);
+          if (ev.type === "sources") {
+            sources = ev.items; state.textContent = ev.mode ? `Search: ${ev.mode}` : "";
+            srcs.innerHTML = sources.length ? "<li><strong>Sources used</strong></li>" + sources.map(s =>
+              `<li id="src-${s.n}"><a class="cite" href="#src-${s.n}">S${s.n}</a> <a href="/library/${s.doc_id}">${esc(s.title || "")}</a> <small>${esc(s.label)}${s.page ? ", p. " + s.page : ""}</small></li>`).join("") : "";
+          } else if (ev.type === "token") { full += ev.t; draw(); }
+          else if (ev.type === "error") { throw new Error(ev.message); }
+        }
+      }
+      draw();
+      if (mode === "ask" || mode === "explain") { history.push({role: "user", content: text}, {role: "assistant", content: full}); }
+      const tools = document.createElement("div"); tools.className = "tools";
+      tools.innerHTML = `<button class="btn sm" data-a="save">Save to notes</button><button class="btn sm" data-a="copy">Copy</button><small class="muted">Check claims against the cited source before relying on them.</small>`;
+      tools.addEventListener("click", async ev => {
+        const a = ev.target.dataset.a;
+        if (a === "copy") { navigator.clipboard.writeText(full); ev.target.textContent = "Copied"; }
+        if (a === "save") { await J("/api/notes", "POST", {title: (text || mode).slice(0, 80), body: full, kind: mode}); ev.target.textContent = "Saved ✓"; ev.target.disabled = true; }
+      });
+      turn.append(tools);
+      if (needs === "library" || mode === "rq") input.value = "";
+    } catch (err) {
+      if (err.name === "AbortError") { draw(); } else { ans.innerHTML = `<p class="notice warn">${esc(err.message)}</p>`; }
+    } finally { run.disabled = false; stop.hidden = true; }
+  });
+  input.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("#work-form").requestSubmit(); });
+}
+
+/* ---- matrix ---- */
+const mx = $(".matrix");
+if (mx) {
+  const fields = $$("th", mx).slice(1, -1).length, st = $("#matrix-state");
+  const fill = async tr => {
+    const cells = $$(".cell", tr); cells.forEach(c => c.classList.add("busy")); const b = $(".fill", tr); b.disabled = true;
+    try { const row = await J("/api/matrix/" + tr.dataset.doc, "POST"); cells.forEach(c => c.textContent = row[c.dataset.k] || ""); b.textContent = "Redo"; }
+    catch (e) { st.textContent = "Error: " + e.message; throw e; }
+    finally { cells.forEach(c => c.classList.remove("busy")); b.disabled = false; }
+  };
+  mx.addEventListener("click", e => { const b = e.target.closest(".fill"); if (b) fill(b.closest("tr")).catch(() => {}); });
+  mx.addEventListener("focusout", e => { const c = e.target.closest(".cell"); if (c) J("/api/matrix/" + c.closest("tr").dataset.doc, "PATCH", {[c.dataset.k]: c.textContent.trim()}); });
+  $("#fill-all").addEventListener("click", async () => {
+    const todo = $$("tbody tr", mx).filter(tr => $$(".cell", tr).every(c => !c.textContent.trim()));
+    for (let i = 0; i < todo.length; i++) { st.textContent = `Reading source ${i + 1} of ${todo.length}…`; try { await fill(todo[i]); } catch (e) { return; } }
+    st.textContent = todo.length ? "Done. Please check every cell against the paper." : "Nothing to fill.";
+  });
+}
+
+/* ---- notes ---- */
+const nn = $("#note-new");
+if (nn) nn.addEventListener("submit", async e => { e.preventDefault(); await J("/api/notes", "POST", {title: nn.title.value, body: nn.body.value}); location.reload(); });
+$$(".note").forEach(n => {
+  const st = $(".st", n);
+  $(".save", n).addEventListener("click", async () => { await J("/api/notes/" + n.dataset.id, "PATCH", {title: $(".nt", n).value, body: $(".nb", n).value}); st.textContent = "Saved"; });
+  $(".del", n).addEventListener("click", async () => { if (confirm("Delete this note?")) { await J("/api/notes/" + n.dataset.id, "DELETE"); n.remove(); } });
+});
+
+/* ---- plan ---- */
+const ms = $("#ms");
+if (ms) {
+  ms.addEventListener("change", e => { const r = e.target.closest(".msrow"); if (r) J("/api/milestones/" + r.dataset.id, "PATCH", {title: $(".mt", r).value, due: $(".md", r).value, status: $(".mst", r).value}); });
+  ms.addEventListener("click", async e => { const b = e.target.closest(".del"); if (b) { const r = b.closest(".msrow"); await J("/api/milestones/" + r.dataset.id, "DELETE"); r.remove(); } });
+  $("#ms-new").addEventListener("submit", async e => { e.preventDefault(); await J("/api/milestones", "POST", {title: e.target.title.value}); location.reload(); });
+}
+})();

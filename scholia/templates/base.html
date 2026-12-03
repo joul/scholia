@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Scholia{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b4cca'/%3E%3Cpath d='M9 8h14v2H9zm0 5h14v2H9zm0 5h9v2H9z' fill='white'/%3E%3C/svg%3E">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><span class="logo" aria-hidden="true">§</span><div><strong>Scholia</strong><small>Local research assistant</small></div></div>
+  {% if project %}
+  <div class="proj">
+    <label for="proj-switch" class="sr">Project</label>
+    <select id="proj-switch" data-switch>
+      {% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if p.id == project.id }}>{{ p.name }}</option>{% endfor %}
+    </select>
+    <span class="badge">{{ level.label }}</span>
+  </div>
+  <nav>
+    <a href="/" class="{{ 'on' if active=='home' }}">Home</a>
+    <a href="/library" class="{{ 'on' if active in ('library','doc') }}">Library</a>
+    <a href="/work" class="{{ 'on' if active=='work' }}">Workbench</a>
+    <a href="/matrix" class="{{ 'on' if active=='matrix' }}">Literature matrix</a>
+    <a href="/references" class="{{ 'on' if active=='references' }}">References</a>
+    <a href="/notes" class="{{ 'on' if active=='notes' }}">Notes</a>
+    <a href="/plan" class="{{ 'on' if active=='plan' }}">Plan</a>
+    <a href="/settings" class="{{ 'on' if active=='settings' }}">Settings</a>
+  </nav>
+  {% endif %}
+  <div class="llm-pill" id="llm-pill" title="Local model status"><span class="dot"></span><span class="txt">Checking model…</span></div>
+  <div class="foot">Private by design · nothing leaves this computer</div>
+</aside>
+<main>{% block content %}{% endblock %}</main>
+</body>
+</html>

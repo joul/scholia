@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block title %}Workbench · Scholia{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Workbench</h1><p class="muted">Working as <strong>{{ level.label }}</strong>. <a href="/#project-settings" data-open-settings>Change level</a></p></div></header>
+<div class="modes" role="tablist">
+  {% for k in mode_order %}<a role="tab" href="/work?mode={{ k }}" class="{{ 'on' if k == mode }}">{{ modes[k].label }}</a>{% endfor %}
+</div>
+{% set m = modes[mode] %}
+<div class="workgrid" id="work" data-mode="{{ mode }}" data-needs="{{ m.needs }}" data-pre="{{ preselect }}">
+  {% if m.needs != 'none' %}
+  <aside class="card picker">
+    <h3>{{ 'Choose sources' if m.needs == 'docs' else 'Limit to (optional)' }}</h3>
+    {% if docs %}
+    <button type="button" class="btn sm" data-selectall>Select all</button>
+    <ul class="plain">{% for d in docs %}<li><label><input type="checkbox" name="doc" value="{{ d.id }}" {{ 'checked' if d.id == preselect }}>
+      <span>{{ d.title|truncate(70) }}<small>{{ (d.authors or '').split('\n')[0] }} {{ d.year or '' }}</small></span></label></li>{% endfor %}</ul>
+    {% else %}<p class="muted">No sources yet. <a href="/library">Add some</a>.</p>{% endif %}
+  </aside>
+  {% endif %}
+  <section class="main-col {{ 'full' if m.needs == 'none' }}">
+    <p class="blurb">{{ m.blurb }}</p>
+    <form id="work-form">
+      <textarea id="work-input" rows="{{ 8 if mode == 'writing' else 3 }}" placeholder="{{ m.placeholder }}"></textarea>
+      <div class="row">
+        <button class="btn primary" id="run" type="submit">{{ 'Run' if m.needs == 'docs' or mode in ('rq','writing','meeting') else 'Ask' }}</button>
+        <button class="btn" id="stop" type="button" hidden>Stop</button>
+        {% if mode in ('ask','explain') %}<button class="btn" id="clear" type="button">New conversation</button>{% endif %}
+        <span class="muted" id="state"></span>
+      </div>
+    </form>
+    <div id="thread"></div>
+  </section>
+</div>
+{% endblock %}

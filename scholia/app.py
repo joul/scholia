@@ -22,7 +22,7 @@ from . import netguard
 
 netguard.install()   # this process may only talk to localhost
 
-from . import citations, db, history, levels, library, llm, prompts, verify  # noqa: E402
+from . import anonymise, citations, db, history, levels, library, llm, prompts, verify  # noqa: E402
 
 BASE = Path(__file__).parent
 MAX_UPLOAD_MB = int(os.environ.get("SCHOLIA_MAX_UPLOAD_MB", "100"))
@@ -340,6 +340,8 @@ async def work(request: Request):
     if mode not in prompts.MODES:
         raise HTTPException(400, "Unknown mode")
     m = prompts.MODES[mode]
+    if m.get("kind") == "anonymise":
+        raise HTTPException(400, "Use the Anonymise tool endpoints for this mode")
     text = str(b.get("input", "")).strip()[:12000]
     valid = {d["id"] for d in db.q("SELECT id FROM documents WHERE project_id=?", (p["id"],))}
     doc_ids = [int(i) for i in (b.get("doc_ids") or []) if str(i).isdigit() and int(i) in valid][:12]
@@ -400,6 +402,109 @@ async def work(request: Request):
             if not saved:
                 history.discard_if_empty(conv_id)
     return ndjson(gen())
+
+
+# ---------------------------------------------------------------- anonymise
+def _anon_sources(p, b):
+    """[(name, text)] from selected library documents plus any pasted text. Raises LLMError (shown to the user) on problems."""
+    valid = {d["id"]: d for d in db.q("SELECT * FROM documents WHERE project_id=?", (p["id"],))}
+    out = []
+    for i in [int(x) for x in (b.get("doc_ids") or []) if str(x).isdigit() and int(x) in valid][:12]:
+        d = valid[i]
+        try:
+            pages = library.extract_pages(d["stored_path"])
+        except library.ExtractError as e:
+            raise llm.LLMError(f"{d['title'] or d['filename']}: {e}")
+        out.append((d["title"] or d["filename"], "\n\n".join(t for _, t in pages)))
+    pasted = str(b.get("text") or "").strip()
+    if pasted:
+        out.append(("Pasted text", pasted))
+    if not out:
+        raise llm.LLMError("Select at least one source on the left, or paste some text.")
+    if sum(len(t) for _, t in out) > anonymise.MAX_TOTAL_CHARS:
+        raise llm.LLMError("That is too much text for one run. Select fewer or shorter documents.")
+    return out
+
+
+@app.post("/api/anonymise/detect")
+async def anon_detect(request: Request):
+    p = project()
+    b = await request.json()
+    strict = b.get("strictness") == "strict"
+    extra = anonymise.parse_terms(b.get("extra_terms"))
+
+    def gen():
+        llm.status()
+        srcs = _anon_sources(p, b)
+        wins = [(n, w) for n, t in srcs for w in anonymise.windows(t)]
+        found, unreadable = [], 0
+        for i, (name, w) in enumerate(wins, 1):
+            yield {"type": "progress", "done": i - 1, "total": len(wins)}
+            out = llm.chat_json(anonymise.detect_messages(w, strict), schema=anonymise.SCHEMA)
+            if "entities" not in out:
+                unreadable += 1
+            found += anonymise.clean_model_entities(out.get("entities"), w)
+        yield {"type": "progress", "done": len(wins), "total": len(wins)}
+        ents = anonymise.build_entities([t for _, t in srcs], found, extra)
+        yield {"type": "entities", "items": ents, "unreadable": unreadable, "documents": [n for n, _ in srcs]}
+        yield {"type": "done"}
+    return ndjson(gen())
+
+
+def _clean_entities(raw):
+    out = []
+    for e in (raw if isinstance(raw, list) else [])[:600]:
+        if not isinstance(e, dict):
+            continue
+        text = str(e.get("text", "")).strip()[:200]
+        label = re.sub(r"[\x00-\x1f]", "", str(e.get("label", ""))).strip()[:60]
+        if text and label:
+            out.append({"text": text, "type": str(e.get("type", "OTHER"))[:10], "label": label,
+                        "include": bool(e.get("include", True)), "match_case": bool(e.get("match_case", False))})
+    return out
+
+
+@app.post("/api/anonymise/apply")
+async def anon_apply(request: Request):
+    p = project()
+    b = await request.json()
+    try:
+        srcs = _anon_sources(p, b)
+    except llm.LLMError as e:
+        raise HTTPException(400, str(e))
+    ents = _clean_entities(b.get("entities"))
+    active = [e for e in ents if e["include"]]
+    docs, totals = [], [0] * len(active)
+    for name, text in srcs:
+        r = anonymise.apply(text, ents)
+        for i, c in r["counts"].items():
+            totals[i] += c
+        docs.append({"name": anonymise.apply(name, ents)["plain"],      # titles come from the file and can contain names
+                     "original": r["original_marked"], "anonymised": r["marked"], "plain": r["plain"]})
+    mapping = [{"label": e["label"], "text": e["text"], "type": e["type"], "count": totals[i]} for i, e in enumerate(active)]
+    mapping.sort(key=lambda r: (r["label"], r["text"].lower()))
+    misses = anonymise.possible_misses("\n\n".join(d["plain"] for d in docs))
+    it = iter(totals)
+    counts = [next(it) if e["include"] else 0 for e in ents]          # one per entity sent, in the same order
+    return {"docs": docs, "mapping": mapping, "misses": misses, "counts": counts}
+
+
+@app.post("/api/anonymise/download")
+def anon_download(payload: str = Form(...), kind: str = Form("text")):
+    """Stateless: the browser sends back what it already holds, so nothing is ever stored on the server."""
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        raise HTTPException(400, "Bad request")
+    if kind == "mapping":
+        rows = [{"label": str(r.get("label", "")), "text": str(r.get("text", "")), "type": str(r.get("type", "")),
+                 "count": int(r.get("count") or 0)} for r in data[:2000] if isinstance(r, dict)]
+        return PlainTextResponse(anonymise.mapping_csv(rows), media_type="text/csv",
+                                 headers={"Content-Disposition": 'attachment; filename="anonymisation-key-PRIVATE.csv"'})
+    docs = [d for d in data[:50] if isinstance(d, dict)]
+    body = "\n\n".join((f"===== Document {i} =====\n\n" if len(docs) > 1 else "") + str(d.get("plain", "")) for i, d in enumerate(docs, 1))
+    return PlainTextResponse(body, media_type="text/plain; charset=utf-8",
+                             headers={"Content-Disposition": 'attachment; filename="anonymised.txt"'})
 
 
 # ---------------------------------------------------------------- literature matrix

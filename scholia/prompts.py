@@ -88,6 +88,12 @@ MODES = {
                 "research question, ranging from basic to hard. For each give 'A strong answer covers:' as 2-3 bullets "
                 "grounded in the sources with citations. Do not answer in full prose.",
     },
+    "anonymise": {
+        "label": "Anonymise transcript", "needs": "docs", "k": 0, "kind": "anonymise",
+        "blurb": "Find names, places and other identifiers in a transcript or document and replace them with stable labels. "
+                 "You review every change before downloading.",
+        "placeholder": "", "task": "",
+    },
     "meeting": {
         "label": "Supervisor meeting prep", "needs": "none", "k": 0,
         "blurb": "Turn your plan and notes into an agenda: progress, blockers, and questions to ask.",
@@ -97,7 +103,7 @@ MODES = {
     },
 }
 
-MODE_ORDER = ["ask", "chat", "explain", "critique", "synthesize", "rq", "writing", "viva", "meeting"]
+MODE_ORDER = ["ask", "chat", "explain", "critique", "synthesize", "rq", "writing", "viva", "anonymise", "meeting"]
 
 
 def source_block(sources, budget=16000):

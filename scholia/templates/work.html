@@ -6,10 +6,10 @@
   {% for k in mode_order %}<a role="tab" href="/work?mode={{ k }}" class="{{ 'on' if k == mode }}">{{ modes[k].label }}</a>{% endfor %}
 </div>
 {% set m = modes[mode] %}
-<div class="workgrid" id="work" data-mode="{{ mode }}" data-needs="{{ m.needs }}" data-pre="{{ preselect }}" data-conv="{{ conv.id if conv else '' }}">
+<div class="workgrid" id="work" data-mode="{{ mode }}" data-needs="{{ m.needs }}" data-pre="{{ preselect }}" data-conv="{{ conv.id if conv else '' }}" data-kind="{{ m.kind or '' }}">
   {% if m.needs != 'none' %}
   <aside class="card picker">
-    <h3>{{ 'Choose sources' if m.needs == 'docs' else ('Include sources (optional)' if m.needs == 'general' else 'Limit to (optional)') }}</h3>
+    <h3>{{ ('Choose transcripts' if m.kind == 'anonymise' else 'Choose sources') if m.needs == 'docs' else ('Include sources (optional)' if m.needs == 'general' else 'Limit to (optional)') }}</h3>
     {% if docs %}
     <button type="button" class="btn sm" data-selectall>Select all</button>
     <ul class="plain">{% for d in docs %}<li><label><input type="checkbox" name="doc" value="{{ d.id }}" {{ 'checked' if d.id == preselect }}>
@@ -18,6 +18,7 @@
   </aside>
   {% endif %}
   <section class="main-col {{ 'full' if m.needs == 'none' }}">
+    {% if m.kind == 'anonymise' %}{% include "_anonymise.html" %}{% else %}
     <p class="blurb">{{ m.blurb }}</p>
     <form id="work-form">
       <textarea id="work-input" rows="{{ 8 if mode == 'writing' else 3 }}" placeholder="{{ m.placeholder }}"></textarea>
@@ -37,6 +38,7 @@
       <ul class="plain">{% for r in recent %}<li><a href="/work?conv={{ r.id }}">{{ r.title|truncate(80) }}</a><small>{{ r.updated }}</small></li>{% endfor %}</ul>
       <a href="/history?mode={{ mode }}">All history →</a></div>{% endif %}
     <div id="thread"></div>
+    {% endif %}
   </section>
 </div>
 {% endblock %}

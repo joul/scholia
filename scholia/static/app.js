@@ -9,7 +9,9 @@ const J = (url, method, body) => fetch(url, {method, headers: {"Content-Type": "
 function inline(s) {
   s = esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|\W)_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
-  return s.replace(/\[S(\d+)\]/g, (m, n) => `<a class="cite" href="#src-${n}" data-n="${n}">S${n}</a>`);
+  // [S1], [S1][S2] and grouped forms like [S1, S4] or [S1; S2] all become clickable chips
+  return s.replace(/\[(S\d+(?:\s*[,;]\s*S\d+)*)\]/g, (m, g) =>
+    g.match(/S\d+/g).map(t => `<a class="cite" href="#src-${t.slice(1)}" data-n="${t.slice(1)}">${t}</a>`).join(" "));
 }
 function md(text) {
   const lines = text.replace(/\r/g, "").split("\n"); let out = "", i = 0, list = null;
@@ -76,17 +78,9 @@ if (sf) {
   });
 }
 
-/* ---- workbench ---- */
-const work = $("#work");
-if (work) {
-  const mode = work.dataset.mode, needs = work.dataset.needs, thread = $("#thread"), input = $("#work-input");
-  const run = $("#run"), stop = $("#stop"), state = $("#state"), delBtn = $("#del-conv");
-  let convId = +work.dataset.conv || null, ctl = null;
-  const boxes = () => $$("input[name=doc]", work);
-  const recent = () => $("#recent");
-  const pre = work.dataset.pre; if (pre) boxes().forEach(b => b.checked = b.value === pre);
-  /* attach files: they join the library and are ticked for this conversation */
-  const attach = $("#attach"), attached = $("#attached"), form = $("#work-form");
+/* ---- attach files: they join the library and are ticked for this conversation (shared by Workbench and Anonymise) ---- */
+function initAttach(work, form, state, run) {
+  const attach = $("#attach"), attached = $("#attached");
   const addToPicker = f => {
     let list = $(".picker ul", work);
     if (!list) {
@@ -132,6 +126,127 @@ if (work) {
     ["dragleave", "drop"].forEach(t => form.addEventListener(t, e => { e.preventDefault(); form.classList.remove("drag"); }));
     form.addEventListener("drop", e => upload(e.dataTransfer.files));
   }
+}
+
+/* ---- anonymise ---- */
+function anonymise(work) {
+
+  const $id = id => document.getElementById(id);
+  const go = $id("anon-go"), stop = $id("anon-stop"), state = $id("anon-state"), review = $id("anon-review");
+  const boxes = () => $$("input[name=doc]", work);
+  const pre = work.dataset.pre; if (pre) boxes().forEach(b => b.checked = b.value === pre);
+  const sa = $("[data-selectall]", work); if (sa) sa.addEventListener("click", () => { const all = boxes().every(b => b.checked); boxes().forEach(b => b.checked = !all); });
+  initAttach(work, $id("anon-setup"), state, go);
+  let ents = [], last = null, ctl = null, timer = null;
+  const body = extra => Object.assign({doc_ids: boxes().filter(b => b.checked).map(b => +b.value), text: $id("anon-paste").value}, extra || {});
+  const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); n.append(...kids); return n; };
+  const msg = t => { $id("anon-msg").textContent = t; };
+
+  const drawMarked = (text, cls) => {            // text contains \u0001 ... \u0002 around highlighted spans
+    const out = document.createElement("div"); out.className = "anon-text";
+    text.split("\u0001").forEach((chunk, i) => {
+      if (i === 0) { out.append(chunk); return; }
+      const [hit, rest] = chunk.split("\u0002");
+      out.append(el("mark", {className: cls, textContent: hit}), rest || "");
+    });
+    return out;
+  };
+  const drawTable = () => {
+    const tb = $id("anon-ents"); tb.textContent = "";
+    ents.forEach((e, i) => {
+      const inc = el("input", {type: "checkbox", checked: e.include, ariaLabel: "Hide " + e.text});
+      const lab = el("input", {value: e.label, ariaLabel: "Label for " + e.text});
+      const cs = el("input", {type: "checkbox", checked: !!e.match_case, ariaLabel: "Match capitalisation for " + e.text});
+      inc.addEventListener("change", () => { e.include = inc.checked; queue(); });
+      lab.addEventListener("input", () => { e.label = lab.value; queue(); });
+      cs.addEventListener("change", () => { e.match_case = cs.checked; queue(); });
+      const n = el("td", {className: "r", textContent: String(e.count || 0)}); e._n = n;
+      tb.append(el("tr", {className: e.include ? "" : "off"}, el("td", {}, inc), el("td", {}, el("strong", {textContent: e.text}), el("small", {textContent: " " + e.type.toLowerCase()})), el("td", {}, lab), el("td", {}, cs), n));
+    });
+  };
+  const drawMisses = misses => {
+    const box = $id("anon-misses"); box.textContent = "";
+    const known = new Set(ents.map(e => e.text.toLowerCase()));
+    const list = misses.filter(m => !known.has(m.text.toLowerCase()));
+    box.hidden = !list.length; if (!list.length) return;
+    box.append(el("strong", {textContent: "Might still identify someone. "}), "Capitalised words the model did not flag. Click one to hide it: ");
+    list.forEach(m => box.append(el("button", {type: "button", className: "btn sm chip", textContent: `${m.text} ×${m.count}`, onclick: () => addTerm(m.text)}), " "));
+  };
+  const drawOut = r => {
+    const out = $id("anon-out"); out.textContent = "";
+    r.docs.forEach(d => out.append(el("div", {className: "anon-doc"},
+      el("h3", {textContent: d.name}),
+      el("div", {className: "anon-cols"},
+        el("div", {}, el("small", {className: "muted", textContent: "Original (what was found)"}), drawMarked(d.original, "orig")),
+        el("div", {}, el("small", {className: "muted", textContent: "Anonymised"}), drawMarked(d.anonymised, "anon"))))));
+  };
+  const addTerm = t => {
+    t = t.trim(); if (t.length < 2 || ents.some(e => e.text.toLowerCase() === t.toLowerCase())) return;
+    ents.unshift({text: t, type: "TERM", include: true, match_case: false, label: "[Hidden " + (ents.filter(e => e.type === "TERM").length + 1) + "]", count: 0});
+    drawTable(); queue(0);
+  };
+  const refresh = async () => {
+    msg("Updating…");
+    try {
+      last = await J("/api/anonymise/apply", "POST", body({entities: ents}));
+      last.counts.forEach((c, i) => { ents[i].count = c; if (ents[i]._n) ents[i]._n.textContent = String(c); });
+      drawOut(last); drawMisses(last.misses); msg("");
+      $$("#anon-ents tr").forEach((tr, i) => tr.classList.toggle("off", !ents[i].include));
+    } catch (err) { msg(err.message); }
+  };
+  const queue = (ms = 450) => { clearTimeout(timer); timer = setTimeout(refresh, ms); };
+  $id("anon-add").addEventListener("submit", e => { e.preventDefault(); const i = $id("anon-add-text"); addTerm(i.value); i.value = ""; });
+
+  go.addEventListener("click", async () => {
+    go.disabled = true; stop.hidden = false; state.textContent = "Starting…"; review.hidden = true; ctl = new AbortController();
+    try {
+      const r = await fetch("/api/anonymise/detect", {method: "POST", headers: {"Content-Type": "application/json"}, signal: ctl.signal,
+        body: JSON.stringify(body({extra_terms: $id("anon-terms").value, strictness: $id("anon-strict").value}))});
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+      for (;;) {
+        const {value, done} = await rd.read(); if (done) break;
+        buf += dec.decode(value, {stream: true}); const parts = buf.split("\n"); buf = parts.pop();
+        for (const line of parts) {
+          if (!line.trim()) continue; const ev = JSON.parse(line);
+          if (ev.type === "progress") state.textContent = ev.total ? `Reading section ${Math.min(ev.done + 1, ev.total)} of ${ev.total}…` : "";
+          else if (ev.type === "entities") {
+            ents = ev.items; review.hidden = false; drawTable(); await refresh();
+            state.textContent = `Found ${ents.length} identifier${ents.length === 1 ? "" : "s"}.` + (ev.unreadable ? ` ${ev.unreadable} section(s) could not be read by the model, so check those carefully.` : "");
+            review.scrollIntoView({behavior: "smooth", block: "start"});
+          } else if (ev.type === "error") throw new Error(ev.message);
+        }
+      }
+    } catch (err) { state.textContent = err.name === "AbortError" ? "Stopped." : err.message; }
+    finally { go.disabled = false; stop.hidden = true; }
+  });
+  stop.addEventListener("click", () => ctl && ctl.abort());
+
+  const post = (kind, payload) => {              // stateless download: the browser sends back what it already holds
+    const f = el("form", {method: "POST", action: "/api/anonymise/download", hidden: true},
+      el("input", {name: "kind", value: kind}), el("input", {name: "payload", value: JSON.stringify(payload)}));
+    document.body.append(f); f.submit(); f.remove();
+  };
+  $id("anon-dl-text").addEventListener("click", () => last && post("text", last.docs.map(d => ({plain: d.plain}))));
+  $id("anon-dl-key").addEventListener("click", () => last && post("mapping", last.mapping));
+  $id("anon-copy").addEventListener("click", () => { if (!last) return; navigator.clipboard.writeText(last.docs.map(d => d.plain).join("\n\n")); msg("Copied."); });
+  $id("anon-note").addEventListener("click", async () => {
+    if (!last) return;
+    await J("/api/notes", "POST", {title: "Anonymised transcript", body: last.docs.map(d => d.plain).join("\n\n"), kind: "anonymise"}); msg("Saved to notes (anonymised text only).");
+  });
+}
+
+/* ---- workbench ---- */
+const work = $("#work");
+if (work && work.dataset.kind === "anonymise") anonymise(work);
+else if (work) {
+  const mode = work.dataset.mode, needs = work.dataset.needs, thread = $("#thread"), input = $("#work-input");
+  const run = $("#run"), stop = $("#stop"), state = $("#state"), delBtn = $("#del-conv");
+  let convId = +work.dataset.conv || null, ctl = null;
+  const boxes = () => $$("input[name=doc]", work);
+  const recent = () => $("#recent");
+  const pre = work.dataset.pre; if (pre) boxes().forEach(b => b.checked = b.value === pre);
+  initAttach(work, $("#work-form"), state, run);
   const sa = $("[data-selectall]", work); if (sa) sa.addEventListener("click", () => { const all = boxes().every(b => b.checked); boxes().forEach(b => b.checked = !all); });
 
   const setConv = id => {

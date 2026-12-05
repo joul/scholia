@@ -32,6 +32,7 @@ You choose the level per project and can change it any time. A new project also 
 | "Is my argument clear?" | **Writing feedback** | Argument, structure, unsupported claims, clarity. Never invents evidence. |
 | "What will they ask me in the viva?" | **Exam / viva practice** | Probing questions plus what a strong answer must cover, grounded in your sources. |
 | "Supervisor meeting tomorrow" | **Supervisor meeting prep** | Agenda from your plan and notes: progress, blockers, questions to ask. |
+| "I must share this interview transcript" | **Anonymise transcript** | The model only *finds* names, places, organisations and other identifiers; code does every replacement, so the text is never rewritten. Same label everywhere (`[Person A]`), "Sarah" and "Sarah Jones" grouped, whole words only. You review and edit every find, add missed terms, see the original next to the result, then download the anonymised text and a separate private key file. Nothing is stored. |
 | "I need my bibliography" | **References** | APA 7, Harvard, MLA 9, IEEE. Copy or download. |
 | "What did I ask about last week?" | **History** | Every Workbench conversation is saved per project. Search, reopen to continue, or delete one (or all). |
 | "Where did I put that idea?" | **Notes** | Save any output; write your own; export Markdown. |

@@ -260,3 +260,53 @@ def test_general_chat_uses_model_knowledge_and_optional_sources(client):
     ev3 = events(client.post("/api/work", json={"mode": "chat", "input": "Does forum use predict engagement?", "doc_ids": [did]}))
     assert '<source id="S1"' in mock_ollama.LAST["messages"][-1]["content"] and any(e["type"] == "verify" for e in ev3)
     assert events(client.post("/api/work", json={"mode": "chat", "input": ""}))[-1]["type"] == "error"
+
+
+# ---------------------------------------------------------------- anonymise
+TRANSCRIPT = (b"Interviewer: Tell me about work.\nSarah Jones: I work at Acme Ltd in Leeds. Sarah likes it. "
+              b"Mail sarah@acme.com. Mark visited us once.\n")
+
+
+def test_anonymise_end_to_end(client):
+    from scholia import history
+    up = client.post("/api/work/attach", files=[("files", ("interview1.txt", TRANSCRIPT, "text/plain"))]).json()["files"][0]
+    did = up["id"]
+    r = client.post("/api/anonymise/detect", json={"doc_ids": [did], "extra_terms": "Mark", "strictness": "standard"})
+    ev = events(r)
+    ents = next(e for e in ev if e["type"] == "entities")["items"]
+    texts = {e["text"] for e in ents}
+    assert {"Sarah Jones", "Sarah", "Acme Ltd", "Leeds", "sarah@acme.com", "Mark"} <= texts
+    assert "Zanzibar" not in texts and "Interviewer" not in texts                  # invented / generic finds are dropped
+    assert any(e["type"] == "progress" for e in ev)
+
+    res = client.post("/api/anonymise/apply", json={"doc_ids": [did], "entities": ents}).json()
+    plain = res["docs"][0]["plain"]
+    assert all(x not in plain for x in ("Sarah", "Acme", "Leeds", "sarah@", "Mark")) and "Interviewer: Tell me" in plain
+    assert len(res["counts"]) == len(ents) and sum(res["counts"]) >= 6
+    assert any(m["text"] == "Sarah Jones" for m in res["mapping"])
+
+    # user unticks one entity: it stays in the text
+    for e in ents:
+        if e["text"] == "Leeds":
+            e["include"] = False
+    assert "Leeds" in client.post("/api/anonymise/apply", json={"doc_ids": [did], "entities": ents}).json()["docs"][0]["plain"]
+
+    import json as _json
+    dl = client.post("/api/anonymise/download", data={"kind": "text", "payload": _json.dumps([{"plain": plain}])})
+    assert dl.text == plain and "attachment" in dl.headers["content-disposition"]
+    key = client.post("/api/anonymise/download", data={"kind": "mapping", "payload": _json.dumps(res["mapping"])})
+    assert "Sarah Jones" in key.text and "PRIVATE" in key.headers["content-disposition"]
+
+    # nothing about it is saved: no history, and the work endpoint refuses the mode
+    assert client.post("/api/work", json={"mode": "anonymise", "input": "x"}).status_code == 400
+    assert "Anonymise transcript" in client.get("/work?mode=anonymise").text
+    pid = db.q("SELECT id FROM projects")[0]["id"]
+    assert all(c["mode"] != "anonymise" for c in history.listing(pid))
+
+
+def test_anonymise_pasted_text_and_errors(client):
+    ev = events(client.post("/api/anonymise/detect", json={"text": "Sarah Jones lives in Leeds."}))
+    assert any(e["type"] == "entities" for e in ev)
+    err = events(client.post("/api/anonymise/detect", json={}))
+    assert err[-1]["type"] == "error" and "Select at least one" in err[-1]["message"]
+    assert client.post("/api/anonymise/apply", json={}).status_code == 400

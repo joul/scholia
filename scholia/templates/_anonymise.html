@@ -1,0 +1,36 @@
+<p class="blurb">{{ m.blurb }}</p>
+<div class="notice warn"><strong>Read before you share.</strong> A local model will miss some identifiers. Review the highlighted changes and the "might still identify someone" list, then read the result through. Keep the key file private and separate from the anonymised text.</div>
+<div class="card form" id="anon-setup">
+  <label>Or paste text instead of (or as well as) the ticked sources
+    <textarea id="anon-paste" rows="3" placeholder="Paste a transcript or any text…"></textarea></label>
+  <div class="grid2">
+    <label>Always hide these terms (one per line)
+      <textarea id="anon-terms" rows="3" placeholder="Names, places or project names you already know about"></textarea></label>
+    <label>How thorough?
+      <select id="anon-strict"><option value="standard">Standard: names, places, organisations, contact details</option>
+        <option value="strict">Strict: also dates, ages, roles, countries, ID numbers</option></select></label>
+  </div>
+  <div class="row">
+    <button class="btn primary" id="anon-go" type="button">Find identifiers</button>
+    <button class="btn" id="anon-stop" type="button" hidden>Stop</button>
+    <label class="btn" for="attach">Attach files</label><input type="file" id="attach" multiple hidden accept="{{ accept }}">
+    <span class="muted" id="anon-state" role="status"></span>
+  </div>
+  <ul class="plain attached" id="attached" aria-live="polite"></ul>
+</div>
+<section id="anon-review" hidden>
+  <h2>1. Review what will be hidden</h2>
+  <p class="muted">Untick anything that should stay. Give two rows the same label to treat them as one person or place. "Aa" matches capitalisation exactly (useful for names that are also ordinary words).</p>
+  <div class="scroll"><table class="tbl anon-table"><thead><tr><th>Hide</th><th>Text found</th><th>Label</th><th>Aa</th><th class="r">Times</th></tr></thead><tbody id="anon-ents"></tbody></table></div>
+  <form class="row anon-add" id="anon-add"><input id="anon-add-text" placeholder="Add a term the model missed…" aria-label="Add a term"><button class="btn">Add</button></form>
+  <div id="anon-misses" class="notice" hidden></div>
+  <h2>2. Compare and download</h2>
+  <div class="row anon-actions">
+    <button class="btn primary" id="anon-dl-text" type="button">Download anonymised text</button>
+    <button class="btn" id="anon-dl-key" type="button">Download key (private)</button>
+    <button class="btn" id="anon-copy" type="button">Copy anonymised text</button>
+    <button class="btn" id="anon-note" type="button">Save to notes</button>
+    <span class="muted" id="anon-msg" role="status"></span>
+  </div>
+  <div id="anon-out"></div>
+</section>

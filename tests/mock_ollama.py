@@ -41,6 +41,13 @@ class H(BaseHTTPRequestHandler):
         elif self.path == "/api/chat":
             LAST.clear()
             LAST.update(body)
+            fmt = body.get("format")
+            if isinstance(fmt, dict) and "entities" in fmt.get("properties", {}):      # anonymise: find identifiers
+                text = body["messages"][-1]["content"]
+                known = [("Sarah Jones", "PERSON"), ("Sarah", "PERSON"), ("Acme Ltd", "ORG"), ("Leeds", "PLACE")]
+                ents = [{"text": t, "type": k} for t, k in known if t in text]
+                ents += [{"text": "Zanzibar", "type": "PLACE"}, {"text": "Interviewer", "type": "PERSON"}]     # invented / generic: must be dropped
+                return self._json({"message": {"content": json.dumps({"entities": ents})}})
             if body.get("format"):
                 return self._json({"message": {"content": json.dumps(
                     {"question": "Does X affect Y?", "method": "Survey", "sample": "n=120", "findings": "Yes",

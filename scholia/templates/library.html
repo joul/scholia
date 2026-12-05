@@ -2,12 +2,13 @@
 {% block content %}
 <header class="page-head"><div><h1>Library</h1><p class="muted">Papers, chapters and notes for <strong>{{ project.name }}</strong>. Scholia only answers from what you add here.</p></div></header>
 <form method="post" action="/library/upload" enctype="multipart/form-data" class="card dropzone">
-  <input type="file" name="files" multiple required accept=".pdf,.docx,.txt,.md" id="files">
+  <input type="file" name="files" multiple required accept="{{ accept }}" id="files">
   <button class="btn primary" data-busy="Reading and indexing… this can take a minute">Add to library</button>
-  <small class="muted">PDF, Word, text or Markdown. Scanned PDFs without selectable text need OCR first.</small>
+  <small class="muted">PDF, Word, PowerPoint, Excel, EPUB, HTML, CSV, LaTeX, RTF, ODT, text or Markdown. Scanned PDFs without selectable text need OCR first.</small>
 </form>
 {% if not status.ok %}<div class="notice warn">The local model is not running, so search will use keywords only. Start Ollama for better results.</div>
 {% elif not status.embed_ready %}<div class="notice warn">Embedding model <code>{{ settings.embed_model }}</code> is not installed: <code>ollama pull {{ settings.embed_model }}</code>. Search falls back to keywords.</div>{% endif %}
+{% if request.query_params.get('err') %}<div class="notice warn">Some files were not added: {{ request.query_params.get('err') }}</div>{% endif %}
 {% if request.query_params.get('dup') %}<div class="notice">{{ request.query_params.get('dup') }} file(s) were already in this project and were skipped.</div>{% endif %}
 {% if docs %}
 <div class="scroll"><table class="tbl">

@@ -9,7 +9,7 @@
 <div class="workgrid" id="work" data-mode="{{ mode }}" data-needs="{{ m.needs }}" data-pre="{{ preselect }}" data-conv="{{ conv.id if conv else '' }}">
   {% if m.needs != 'none' %}
   <aside class="card picker">
-    <h3>{{ 'Choose sources' if m.needs == 'docs' else 'Limit to (optional)' }}</h3>
+    <h3>{{ 'Choose sources' if m.needs == 'docs' else ('Include sources (optional)' if m.needs == 'general' else 'Limit to (optional)') }}</h3>
     {% if docs %}
     <button type="button" class="btn sm" data-selectall>Select all</button>
     <ul class="plain">{% for d in docs %}<li><label><input type="checkbox" name="doc" value="{{ d.id }}" {{ 'checked' if d.id == preselect }}>
@@ -22,12 +22,16 @@
     <form id="work-form">
       <textarea id="work-input" rows="{{ 8 if mode == 'writing' else 3 }}" placeholder="{{ m.placeholder }}"></textarea>
       <div class="row">
-        <button class="btn primary" id="run" type="submit">{{ 'Run' if m.needs == 'docs' or mode in ('rq','writing','meeting') else 'Ask' }}</button>
+        <button class="btn primary" id="run" type="submit">{{ 'Run' if m.needs == 'docs' or mode in ('rq','writing','meeting') else ('Send' if mode == 'chat' else 'Ask') }}</button>
         <button class="btn" id="stop" type="button" hidden>Stop</button>
         <button class="btn" id="clear" type="button">New conversation</button>
         <button class="btn danger" id="del-conv" type="button" {{ '' if conv else 'hidden' }}>Delete conversation</button>
+        {% if m.needs != 'none' %}<label class="btn" for="attach" title="Add PDF, Word, PowerPoint, Excel, EPUB, HTML, CSV, LaTeX, RTF, ODT, text or Markdown files">Attach files</label>
+        <input type="file" id="attach" multiple hidden accept="{{ accept }}">{% endif %}
         <span class="muted" id="state"></span>
       </div>
+      {% if m.needs != 'none' %}<ul class="plain attached" id="attached" aria-live="polite"></ul>
+      <small class="muted drophint">You can also drop files onto this box. Attached files are added to your library, ticked for this conversation, and can be cited.</small>{% endif %}
     </form>
     {% if recent %}<div id="recent" class="recent"><small class="muted">Pick up where you left off</small>
       <ul class="plain">{% for r in recent %}<li><a href="/work?conv={{ r.id }}">{{ r.title|truncate(80) }}</a><small>{{ r.updated }}</small></li>{% endfor %}</ul>

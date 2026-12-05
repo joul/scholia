@@ -22,7 +22,8 @@ You choose the level per project and can change it any time. A new project also 
 
 | Need | Where | What it does |
 |---|---|---|
-| "I have 40 PDFs and no memory of them" | **Library** | Upload PDF/Word/text. Local semantic + keyword index, page-aware. |
+| "I have 40 PDFs and no memory of them" | **Library** | Upload PDF, Word, PowerPoint, Excel, EPUB, HTML, CSV, LaTeX, RTF, ODT, text or Markdown. Local semantic + keyword index, page-aware (slides count as pages). You can also attach files straight from the Workbench or drop them onto it; they join the library and are ticked for that conversation. |
+| "I want to talk something through" | **Workbench → General chat** | An open conversation using the model's general knowledge, not limited to your library. Tick or attach sources only if you want it to use them; it never invents references. |
 | "What did the studies say about X?" | **Workbench → Ask your library** | Answers only from your sources, cited `[S1]` with author, year and page. Says *"Your library does not cover this"* when true. |
 | "Is this paper any good?" | **Appraise a paper** | Aim, design, strength of evidence, validity threats, what an examiner would ask. |
 | "What is the state of the field?" | **Synthesise sources** | Themes, agreements, conflicts, gaps across the sources you select. Not paper-by-paper summaries. |

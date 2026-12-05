@@ -10,10 +10,12 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from fastapi.templating import Jinja2Templates
 
 from . import netguard
@@ -210,30 +212,64 @@ def library_page(request: Request):
     docs = db.q("SELECT * FROM documents WHERE project_id=? ORDER BY id DESC", (p["id"],))
     for d in docs:
         d["missing"] = citations.completeness(d)
-    return page(request, "library.html", docs=docs, status=llm.status())
+    return page(request, "library.html", docs=docs, status=llm.status(), accept=",".join(sorted(library.ALLOWED)))
+
+
+async def ingest(files, p):
+    """Save, read and index uploaded files into the project's library. One result per file; one bad file never
+    stops the others. Each result: name, and either error, or id/title/dup/n_chunks/note."""
+    out = []
+    for up in files:
+        name = Path(up.filename or "file").name[:200]
+        try:
+            dest, sha = await save_upload(up)
+        except HTTPException as e:
+            out.append({"name": name, "error": str(e.detail)})
+            continue
+        existing = db.q("SELECT id, title FROM documents WHERE project_id=? AND sha256=?", (p["id"], sha), one=True)
+        if existing:
+            dest.unlink(missing_ok=True)
+            out.append({"name": name, "id": existing["id"], "title": existing["title"], "dup": True})
+            continue
+        try:
+            pages = await run_in_threadpool(library.extract_pages, str(dest))
+            meta = library.guess_metadata(str(dest), pages, name)
+            did = db.x("INSERT INTO documents(project_id, title, authors, year, venue, doi, filename, stored_path, sha256, created) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (p["id"], meta["title"][:300], meta["authors"], meta["year"], meta["venue"], meta["doi"],
+                        name, str(dest), sha, db.now()))
+            n, note = await run_in_threadpool(library.index_document, did)
+        except library.ExtractError as e:
+            dest.unlink(missing_ok=True)
+            out.append({"name": name, "error": str(e)})
+            continue
+        except Exception as e:
+            dest.unlink(missing_ok=True)
+            out.append({"name": name, "error": f"Could not read this file ({type(e).__name__})."})
+            continue
+        out.append({"name": name, "id": did, "title": meta["title"], "dup": False, "n_chunks": n, "note": note})
+    return out
 
 
 @app.post("/library/upload")
 async def library_upload(files: list[UploadFile] = File(...)):
     p = project()
-    last, dup = None, 0
-    for up in files:
-        dest, sha = await save_upload(up)
-        if db.q("SELECT 1 FROM documents WHERE project_id=? AND sha256=?", (p["id"], sha), one=True):
-            dest.unlink(missing_ok=True)
-            dup += 1
-            continue
-        name = Path(up.filename or "file").name[:200]
-        meta = library.guess_metadata(str(dest), library.extract_pages(str(dest)), name)
-        did = db.x("INSERT INTO documents(project_id, title, authors, year, venue, doi, filename, stored_path, sha256, created) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                   (p["id"], meta["title"][:300], meta["authors"], meta["year"], meta["venue"], meta["doi"],
-                    name, str(dest), sha, db.now()))
-        library.index_document(did)
-        last = did
-    if len(files) == 1 and last:
-        return redirect(f"/library/{last}?new=1")
-    return redirect("/library" + (f"?dup={dup}" if dup else ""))
+    res = await ingest(files, p)
+    ok = [r for r in res if "id" in r and not r["dup"]]
+    dup = sum(1 for r in res if r.get("dup"))
+    if res and all("error" in r for r in res):
+        raise HTTPException(400, res[0]["error"])
+    errors = "; ".join(f"{r['name']}: {r['error']}" for r in res if "error" in r)
+    if len(files) == 1 and ok:
+        return redirect(f"/library/{ok[0]['id']}?new=1")
+    q = "&".join(x for x in (f"dup={dup}" if dup else "", f"err={quote(errors[:300])}" if errors else "") if x)
+    return redirect("/library" + (f"?{q}" if q else ""))
+
+
+@app.post("/api/work/attach")
+async def work_attach(files: list[UploadFile] = File(...)):
+    """Files attached from the Workbench join the project library (so they can be cited and referenced)."""
+    return {"files": await ingest(files[:12], project())}
 
 
 @app.get("/library/{did}", response_class=HTMLResponse)
@@ -288,7 +324,7 @@ def work_page(request: Request, mode: str = "ask", doc: int = 0, conv: int = 0):
         mode = c["mode"]
     docs = db.q("SELECT id, title, authors, year FROM documents WHERE project_id=? ORDER BY id DESC", (p["id"],))
     return page(request, "work.html", mode=mode if mode in prompts.MODES else "ask", modes=prompts.MODES,
-                mode_order=prompts.MODE_ORDER, docs=docs, preselect=0 if c else doc, status=llm.status(),
+                mode_order=prompts.MODE_ORDER, docs=docs, preselect=0 if c else doc, status=llm.status(), accept=",".join(sorted(library.ALLOWED)),
                 conv=c, recent=[] if c else history.listing(p["id"], mode=mode, limit=5))
 
 
@@ -315,7 +351,7 @@ async def work(request: Request):
     def gen():
         llm.status()      # also swaps a missing factory-default model for an installed one before the first request
         sources, note, extra = [], "", ""
-        if mode in ("ask", "explain", "rq", "writing") and not text:
+        if mode in ("ask", "explain", "chat", "rq", "writing") and not text:
             raise llm.LLMError("Type something first.")
         if m["needs"] == "docs" and not doc_ids:
             raise llm.LLMError("Select at least one source on the left.")
@@ -324,6 +360,8 @@ async def work(request: Request):
             hits, note = library.search_per_doc(query, p["id"], doc_ids, max(2, min(m["k"], 12 // len(doc_ids))))
         elif m["needs"] == "library":
             hits, note = library.search(text, p["id"], k=m["k"], doc_ids=doc_ids or None)
+        elif m["needs"] == "general" and doc_ids:      # general chat uses sources only if some were picked or attached
+            hits, note = library.search(text, p["id"], k=m["k"], doc_ids=doc_ids)
         else:
             hits = []
         docs = {d["id"]: d for d in db.q("SELECT * FROM documents WHERE project_id=?", (p["id"],))}
@@ -341,10 +379,10 @@ async def work(request: Request):
              "preview": s["text"][:300]} for s in sources]}
         items = [{"n": s["n"], "doc_id": s["doc_id"], "label": s["label"], "title": s["title"], "page": s["page"],
                   "preview": s["text"][:300]} for s in sources]
-        chat_mode = mode in ("ask", "explain")
+        chat_mode = mode in ("ask", "explain", "chat")
         conv_id = conv["id"] if conv else history.create(p["id"], mode, text or p["question"] or m["label"])
         yield {"type": "conversation", "id": conv_id}
-        prior = history.model_history(conv_id) if chat_mode and conv else []
+        prior = history.model_history(conv_id, 4) if chat_mode and conv else []
         msgs = prompts.build_messages(mode, p, text, sources, extra, prior)
         full, vr, saved = [], None, False
         try:

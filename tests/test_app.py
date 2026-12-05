@@ -225,3 +225,38 @@ def test_conversation_belongs_to_its_project(client):
     assert client.delete(f"/api/conversations/{cid}").json()["ok"]
     assert history.get(cid, other) is not None                                       # not deleted from another project
     db.x("DELETE FROM projects WHERE id=?", (other,))
+
+
+# ---------------------------------------------------------------- attach files, general chat
+def test_attach_files_from_workbench(client):
+    html = b"<html><body><h1>Peer feedback in schools</h1><p>We interviewed 30 teachers about feedback. Teachers valued speed.</p></body></html>"
+    r = client.post("/api/work/attach", files=[("files", ("notes.html", html, "text/html")),
+                                               ("files", ("bad.exe", b"MZ", "application/octet-stream")),
+                                               ("files", ("broken.pptx", b"not a zip", "application/octet-stream"))])
+    res = {f["name"]: f for f in r.json()["files"]}
+    assert res["notes.html"]["id"] and res["notes.html"]["n_chunks"] >= 1 and not res["notes.html"]["dup"]
+    assert "not supported" in res["bad.exe"]["error"] and "damaged" in res["broken.pptx"]["error"]
+    again = client.post("/api/work/attach", files=[("files", ("copy.html", html, "text/html"))]).json()["files"][0]
+    assert again["dup"] and again["id"] == res["notes.html"]["id"]       # same file is not added twice
+    assert db.q("SELECT COUNT(*) n FROM documents WHERE sha256 IS NOT NULL AND filename IN ('bad.exe','broken.pptx')", one=True)["n"] == 0
+    assert "notes.html" in client.get("/work?mode=ask").text or "Peer feedback" in client.get("/work?mode=ask").text
+    up = client.post("/library/upload", files={"files": ("x.exe", b"MZ", "application/octet-stream")})
+    assert up.status_code == 400
+
+
+def test_general_chat_uses_model_knowledge_and_optional_sources(client):
+    from scholia import history
+    pid = db.q("SELECT id FROM projects")[0]["id"]
+    history.clear(pid)
+    ev = events(client.post("/api/work", json={"mode": "chat", "input": "Explain grounded theory vs thematic analysis."}))
+    assert any(e["type"] == "done" for e in ev) and not any(e["type"] == "verify" for e in ev)
+    sent = mock_ollama.LAST["messages"]
+    assert "open conversation" in sent[0]["content"] and "Never invent references" in sent[0]["content"]
+    assert "SOURCES" not in sent[-1]["content"] and "Your library does not cover" not in sent[0]["content"]
+    cid = next(e["id"] for e in ev if e["type"] == "conversation")
+    events(client.post("/api/work", json={"mode": "chat", "input": "Which suits interviews?", "conversation_id": cid}))
+    assert any("grounded theory" in m["content"].lower() for m in mock_ollama.LAST["messages"][1:-1])   # earlier turns are remembered
+    did = db.q("SELECT id FROM documents ORDER BY id")[0]["id"]
+    ev3 = events(client.post("/api/work", json={"mode": "chat", "input": "Does forum use predict engagement?", "doc_ids": [did]}))
+    assert '<source id="S1"' in mock_ollama.LAST["messages"][-1]["content"] and any(e["type"] == "verify" for e in ev3)
+    assert events(client.post("/api/work", json={"mode": "chat", "input": ""}))[-1]["type"] == "error"

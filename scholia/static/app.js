@@ -85,6 +85,53 @@ if (work) {
   const boxes = () => $$("input[name=doc]", work);
   const recent = () => $("#recent");
   const pre = work.dataset.pre; if (pre) boxes().forEach(b => b.checked = b.value === pre);
+  /* attach files: they join the library and are ticked for this conversation */
+  const attach = $("#attach"), attached = $("#attached"), form = $("#work-form");
+  const addToPicker = f => {
+    let list = $(".picker ul", work);
+    if (!list) {
+      const pk = $(".picker", work); if (!pk) return;
+      const none = $("p.muted", pk); if (none) none.remove();
+      list = document.createElement("ul"); list.className = "plain"; pk.append(list);
+    }
+    let box = $(`input[name=doc][value="${f.id}"]`, work);
+    if (!box) {
+      const li = document.createElement("li"), lab = document.createElement("label"), span = document.createElement("span"), sm = document.createElement("small");
+      box = document.createElement("input"); box.type = "checkbox"; box.name = "doc"; box.value = f.id;
+      span.textContent = (f.title || f.name).slice(0, 70); sm.textContent = "just attached"; span.append(sm);
+      lab.append(box, span); li.append(lab); list.prepend(li);
+    }
+    box.checked = true;
+  };
+  const upload = async files => {
+    files = [...files]; if (!files.length || !attached) return;
+    const fd = new FormData(); files.forEach(f => fd.append("files", f));
+    state.textContent = `Reading ${files.length} file${files.length > 1 ? "s" : ""}…`; run.disabled = true;
+    try {
+      const r = await fetch("/api/work/attach", {method: "POST", body: fd});
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+      for (const f of (await r.json()).files) {
+        const li = document.createElement("li"), msg = document.createElement("span");
+        if (f.error) { li.className = "bad"; msg.textContent = `✗ ${f.name}: ${f.error}`; li.append(msg); }
+        else {
+          addToPicker(f);
+          msg.textContent = f.dup ? `✓ ${f.title || f.name} (already in your library, selected)` : `✓ ${f.title || f.name}: ${f.n_chunks} passages`;
+          const a = document.createElement("a"); a.href = "/library/" + f.id; a.textContent = "check details"; a.target = "_blank";
+          li.append(msg, a);
+          if (!f.n_chunks && !f.dup) { const w = document.createElement("small"); w.textContent = f.note || "No text found."; li.append(w); }
+        }
+        attached.prepend(li);
+      }
+      state.textContent = "";
+    } catch (err) { state.textContent = err.message; }
+    finally { run.disabled = false; }
+  };
+  if (attach) {
+    attach.addEventListener("change", () => { upload(attach.files); attach.value = ""; });
+    ["dragenter", "dragover"].forEach(t => form.addEventListener(t, e => { e.preventDefault(); form.classList.add("drag"); }));
+    ["dragleave", "drop"].forEach(t => form.addEventListener(t, e => { e.preventDefault(); form.classList.remove("drag"); }));
+    form.addEventListener("drop", e => upload(e.dataTransfer.files));
+  }
   const sa = $("[data-selectall]", work); if (sa) sa.addEventListener("click", () => { const all = boxes().every(b => b.checked); boxes().forEach(b => b.checked = !all); });
 
   const setConv = id => {
@@ -173,7 +220,7 @@ if (work) {
         }
       }
       draw(); addTools(turn, text, full);
-      if (needs === "library" || mode === "rq") input.value = "";
+      if (needs === "library" || mode === "rq" || mode === "chat") input.value = "";
     } catch (err) {
       if (err.name === "AbortError") { draw(); } else { ans.innerHTML = `<p class="notice warn">${esc(err.message)}</p>`; }
     } finally { run.disabled = false; stop.hidden = true; }

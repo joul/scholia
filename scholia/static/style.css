@@ -112,6 +112,11 @@ details.card>summary{cursor:pointer;font-weight:600;list-style:none;display:flex
 .tools{display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap}
 .verify{margin-top:10px;font-size:.88rem}.verify ul{margin:.3em 0 0 1.2em;padding:0}
 
+/* ---------- attach ---------- */
+#work-form{border-radius:var(--r);transition:box-shadow var(--ease)}#work-form.drag{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 45%,transparent);background:var(--soft)}
+.attached{margin:8px 0 2px;font-size:.85rem}.attached li{justify-content:flex-start;flex-wrap:wrap;gap:4px 12px;padding:4px 0;border:0}.attached li.bad{color:var(--danger)}
+.drophint{display:block;margin-top:4px}
+
 /* ---------- history ---------- */
 .histbar{margin:6px 0 4px}.histbar input{flex:1 1 240px;width:auto}.histbar select{flex:0 1 200px;width:auto}
 ul.hist{list-style:none;padding:0;margin:0}.hist-item{display:flex;gap:14px;align-items:center;justify-content:space-between;padding:0;margin:12px 0;transition:border-color var(--ease)}

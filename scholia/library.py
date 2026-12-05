@@ -11,25 +11,7 @@ import numpy as np
 
 from . import db, llm
 
-ALLOWED = {".pdf", ".docx", ".txt", ".md"}
-
-
-def extract_pages(path):
-    """Return [(page_number_or_None, text)]."""
-    p = path.lower()
-    if p.endswith(".pdf"):
-        from pypdf import PdfReader
-        return [(i + 1, (pg.extract_text() or "").strip()) for i, pg in enumerate(PdfReader(path).pages)]
-    if p.endswith(".docx"):
-        import docx
-        d = docx.Document(path)
-        parts = [para.text for para in d.paragraphs if para.text.strip()]
-        for t in d.tables:
-            for row in t.rows:
-                parts.append(" | ".join(c.text.strip() for c in row.cells))
-        return [(None, "\n".join(parts))]
-    with open(path, encoding="utf-8", errors="replace") as f:
-        return [(None, f.read())]
+from .extract import EXTS as ALLOWED, ExtractError, extract_pages  # noqa: E402,F401
 
 
 def _is_heading(p):
